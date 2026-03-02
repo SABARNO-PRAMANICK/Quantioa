@@ -104,6 +104,30 @@
   border-color: var(--red-500);
 }
 
+.navAuth {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.navCtaFilled {
+  padding: 8px 20px;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  transition: all var(--transition-default);
+}
+
+.navCtaFilled:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(173, 0, 33, 0.3);
+}
+
 /* ─── Hero Section ───────────────────────────────────────────────────────── */
 .hero {
   position: relative;

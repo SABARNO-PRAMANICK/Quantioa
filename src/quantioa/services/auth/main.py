@@ -24,9 +24,12 @@ import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from quantioa.broker.token_store import TokenStore
 from quantioa.config import settings
+from quantioa.db.engine import get_db
+from quantioa.db.crud import UserRepo
 
 logger = logging.getLogger(__name__)
 
@@ -90,10 +93,11 @@ def _record_failed_attempt(email: str) -> None:
 def _clear_attempts(email: str) -> None:
     _LOGIN_ATTEMPTS.pop(email, None)
 
-# ── In-memory user store (Phase 2 migrates to PostgreSQL) ─────────────────────
-# Format: {email: {id, email, password_hash, role, created_at}}
+# ── In-memory fallback store (used when PostgreSQL is unavailable) ────────────
+# Format: {email: {id, email, password_hash, role, full_name, created_at}}
 _users: dict[str, dict[str, Any]] = {}
 _token_store: TokenStore | None = None
+_db_available: bool | None = None  # Lazily detected
 
 
 def _get_token_store() -> TokenStore:
@@ -110,6 +114,9 @@ def _get_token_store() -> TokenStore:
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str  # min 8 chars enforced below
+    first_name: str
+    last_name: str
+    experience: str | None = None
 
 
 class LoginRequest(BaseModel):
@@ -242,6 +249,7 @@ async def register(req: RegisterRequest):
     """Register a new user with email + password.
 
     Passwords are hashed with bcrypt before storage.
+    Tries PostgreSQL first; falls back to in-memory if DB is unavailable.
     """
     if len(req.password) < 8:
         raise HTTPException(
@@ -249,6 +257,44 @@ async def register(req: RegisterRequest):
             detail="Password must be at least 8 characters",
         )
 
+    password_hash = bcrypt.hashpw(
+        req.password.encode("utf-8"),
+        bcrypt.gensalt(),
+    ).decode("utf-8")
+
+    full_name = f"{req.first_name} {req.last_name}".strip()
+
+    # Try database first
+    try:
+        from quantioa.db.engine import get_session_factory
+        factory = get_session_factory()
+        async with factory() as db:
+            existing_user = await UserRepo.get_by_email(db, req.email)
+            if existing_user:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Email already registered",
+                )
+            user = await UserRepo.create(
+                db,
+                email=req.email,
+                password_hash=password_hash,
+                full_name=full_name,
+            )
+            await db.commit()
+            logger.info("User registered (DB): %s (id=%s)", req.email, user.id)
+            return UserResponse(
+                id=str(user.id),
+                email=user.email,
+                role=user.role,
+                created_at=user.created_at.isoformat(),
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("Database unavailable, using in-memory fallback: %s", e)
+
+    # Fallback: in-memory
     if req.email in _users:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -256,23 +302,18 @@ async def register(req: RegisterRequest):
         )
 
     user_id = str(uuid.uuid4())
-    password_hash = bcrypt.hashpw(
-        req.password.encode("utf-8"),
-        bcrypt.gensalt(),
-    ).decode("utf-8")
-
     now = datetime.now(timezone.utc).isoformat()
 
-    user = {
+    _users[req.email] = {
         "id": user_id,
         "email": req.email,
         "password_hash": password_hash,
         "role": "FREE_TRADER",
+        "full_name": full_name,
         "created_at": now,
     }
-    _users[req.email] = user
 
-    logger.info("User registered: %s (id=%s)", req.email, user_id)
+    logger.info("User registered (in-memory): %s (id=%s)", req.email, user_id)
 
     return UserResponse(
         id=user_id,
@@ -290,11 +331,44 @@ async def login(req: LoginRequest):
     """Authenticate with email + password, receive JWT tokens.
 
     Rate-limited: max 5 attempts per email per 15-minute window.
+    Tries PostgreSQL first; falls back to in-memory if DB is unavailable.
     """
     _check_rate_limit(req.email)
 
-    user = _users.get(req.email)
-    if user is None:
+    # Try database first
+    try:
+        from quantioa.db.engine import get_session_factory
+        factory = get_session_factory()
+        async with factory() as db:
+            user = await UserRepo.get_by_email(db, req.email)
+            if user is None:
+                _record_failed_attempt(req.email)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid email or password",
+                )
+            if not bcrypt.checkpw(
+                req.password.encode("utf-8"),
+                user.password_hash.encode("utf-8"),
+            ):
+                _record_failed_attempt(req.email)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid email or password",
+                )
+            _clear_attempts(req.email)
+            await UserRepo.update_last_login(db, user.id)
+            await db.commit()
+            logger.info("User logged in (DB): %s", req.email)
+            return _issue_tokens(str(user.id), user.email, user.role)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("Database unavailable, using in-memory fallback: %s", e)
+
+    # Fallback: in-memory
+    user_dict = _users.get(req.email)
+    if user_dict is None:
         _record_failed_attempt(req.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -303,7 +377,7 @@ async def login(req: LoginRequest):
 
     if not bcrypt.checkpw(
         req.password.encode("utf-8"),
-        user["password_hash"].encode("utf-8"),
+        user_dict["password_hash"].encode("utf-8"),
     ):
         _record_failed_attempt(req.email)
         raise HTTPException(
@@ -312,9 +386,9 @@ async def login(req: LoginRequest):
         )
 
     _clear_attempts(req.email)
-    logger.info("User logged in: %s", req.email)
+    logger.info("User logged in (in-memory): %s", req.email)
 
-    return _issue_tokens(user["id"], user["email"], user["role"])
+    return _issue_tokens(user_dict["id"], user_dict["email"], user_dict["role"])
 
 
 # ── Token Refresh ─────────────────────────────────────────────────────────────
@@ -340,10 +414,28 @@ async def refresh_token(req: RefreshRequest):
 @app.get("/me")
 async def get_me(user: dict = Depends(get_current_user)):
     """Get current user info from JWT."""
+    full_name = None
+
+    # Try DB lookup
+    try:
+        from quantioa.db.engine import get_session_factory
+        factory = get_session_factory()
+        async with factory() as db:
+            user_db = await UserRepo.get_by_id(db, uuid.UUID(user["sub"]))
+            if user_db:
+                full_name = user_db.full_name
+    except Exception:
+        # Fallback to in-memory
+        for u in _users.values():
+            if u["id"] == user["sub"]:
+                full_name = u.get("full_name")
+                break
+
     return {
         "user_id": user["sub"],
         "email": user["email"],
         "role": user["role"],
+        "full_name": full_name,
     }
 
 

@@ -44,6 +44,7 @@ export const metadata = {
 };
 
 import { AuthProvider } from "./context/AuthContext";
+import SharedSplineProvider from "./components/SharedSplineProvider";
 
 export default function RootLayout({ children }) {
   return (
@@ -53,7 +54,9 @@ export default function RootLayout({ children }) {
     >
       <body>
         <AuthProvider>
-          {children}
+          <SharedSplineProvider>
+            {children}
+          </SharedSplineProvider>
         </AuthProvider>
       </body>
     </html>

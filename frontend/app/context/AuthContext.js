@@ -85,9 +85,16 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const register = async (email, password) => {
+  const register = async (userData) => {
     try {
-      await api.post("/auth/register", { email, password });
+      const { email, password, firstName, lastName, experience } = userData;
+      await api.post("/auth/register", { 
+        email, 
+        password, 
+        first_name: firstName, 
+        last_name: lastName, 
+        experience 
+      });
       // If successful, log them right in
       return await login(email, password);
     } catch (error) {

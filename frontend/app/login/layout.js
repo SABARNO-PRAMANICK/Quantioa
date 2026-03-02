@@ -1,5 +1,4 @@
-import styles from "./layout.module.css";
-import SplineBackground from "../components/SplineBackground";
+import styles from "../login/layout.module.css";
 
 export const metadata = {
   title: "Quantioa - Login",
@@ -10,9 +9,6 @@ export default function AuthLayout({ children }) {
   return (
     <div className={styles.authContainer}>
       <div className={styles.authBackground}>
-        <div className={styles.splineWrapper}>
-            <SplineBackground />
-        </div>
         <div className={styles.bgOverlay} />
       </div>
       <div className={styles.authFormWrapper}>

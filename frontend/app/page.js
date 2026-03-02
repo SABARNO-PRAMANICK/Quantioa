@@ -2,7 +2,6 @@
 
 import { useRef } from "react";
 import styles from "./page.module.css";
-import SplineBackground from "./components/SplineBackground";
 import { motion, useScroll, useTransform, useSpring } from "framer-motion";
 import Link from "next/link";
 
@@ -83,16 +82,7 @@ export default function Home() {
         ))}
       </div>
 
-      {/* ─── 3D Spline Background ──────────────────────────────────────── */}
-      <motion.div
-        className={styles.splineWrapper}
-        style={{
-          opacity: splineOpacity,
-          filter: splineBlur,
-        }}
-      >
-        <SplineBackground />
-      </motion.div>
+      {/* ─── 3D Spline is now provided by SharedSplineProvider at root level ─── */}
 
       {/* ─── Navbar ────────────────────────────────────────────────────── */}
       <motion.nav 
@@ -110,9 +100,14 @@ export default function Home() {
           <a href="#cta" className={styles.navLink}>Docs</a>
           <a href="#footer" className={styles.navLink}>Contact</a>
         </div>
-        <a href="#cta">
-          <button className={styles.navCta} id="nav-cta">Leave a note</button>
-        </a>
+        <div className={styles.navAuth}>
+          <Link href="/login">
+            <button className={styles.navCta} id="nav-signin">Sign In</button>
+          </Link>
+          <Link href="/register">
+            <button className={styles.navCtaFilled} id="nav-register">Register</button>
+          </Link>
+        </div>
       </motion.nav>
 
       {/* ─── Hero Section ──────────────────────────────────────────────── */}

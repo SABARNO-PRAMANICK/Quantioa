@@ -19,12 +19,10 @@ export default function RegisterPage() {
     setIsLoading(true);
     setErrorMsg("");
     
-    // We only need email and password for the actual API call right now per the PRD,
-    // though the UI collects more fields.
-    const email = e.target[2].value; // Corporate Email
-    const password = e.target[4].value; // Password
+    const formData = new FormData(e.target);
+    const userData = Object.fromEntries(formData.entries());
     
-    const result = await register(email, password);
+    const result = await register(userData);
     if (!result.success) {
       setErrorMsg(result.error);
       setIsLoading(false);
@@ -50,14 +48,14 @@ export default function RegisterPage() {
             <label className={styles.label}>First Name</label>
             <div className={styles.inputWrapper}>
               <User size={18} className={styles.inputIcon} />
-              <input type="text" placeholder="Jane" className={styles.input} required />
+              <input type="text" name="firstName" placeholder="Jane" className={styles.input} required />
             </div>
           </div>
           <div className={styles.inputGroup}>
             <label className={styles.label}>Last Name</label>
             <div className={styles.inputWrapper}>
               <User size={18} className={styles.inputIcon} />
-              <input type="text" placeholder="Doe" className={styles.input} required />
+              <input type="text" name="lastName" placeholder="Doe" className={styles.input} required />
             </div>
           </div>
         </div>
@@ -66,7 +64,7 @@ export default function RegisterPage() {
           <label className={styles.label}>Corporate Email</label>
           <div className={styles.inputWrapper}>
             <Mail size={18} className={styles.inputIcon} />
-            <input type="email" placeholder="jane.doe@fund.com" className={styles.input} required />
+            <input type="email" name="email" placeholder="jane.doe@fund.com" className={styles.input} required />
           </div>
         </div>
 
@@ -74,8 +72,8 @@ export default function RegisterPage() {
           <label className={styles.label}>Trading Experience</label>
           <div className={styles.inputWrapper}>
             <Briefcase size={18} className={styles.inputIcon} />
-            <select className={styles.input} required style={{ appearance: 'none' }}>
-              <option value="" disabled selected>Select experience level</option>
+            <select name="experience" className={styles.input} required defaultValue="" style={{ appearance: 'none' }}>
+              <option value="" disabled>Select experience level</option>
               <option value="retail">Retail Trader (1-3 yrs)</option>
               <option value="pro">Pro Retail (3+ yrs)</option>
               <option value="institutional">Institutional / Prop Desk</option>
@@ -87,7 +85,7 @@ export default function RegisterPage() {
           <label className={styles.label}>Password</label>
           <div className={styles.inputWrapper}>
             <Lock size={18} className={styles.inputIcon} />
-            <input type="password" placeholder="Create a strong password" className={styles.input} required />
+            <input type="password" name="password" placeholder="Create a strong password" className={styles.input} required />
           </div>
         </div>
 
