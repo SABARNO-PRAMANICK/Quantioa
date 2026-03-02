@@ -15,8 +15,11 @@ const navItems = [
   { icon: Settings, label: "Settings", href: "/dashboard/settings" },
 ];
 
+import { useAuth } from "../../context/AuthContext";
+
 export function Sidebar() {
   const pathname = usePathname();
+  const { logout, user } = useAuth();
 
   return (
     <div className={styles.sidebar}>
@@ -51,7 +54,7 @@ export function Sidebar() {
           <div className={styles.brokerLabel}>Connected Broker</div>
           <div className={styles.brokerName}>Upstox API v3</div>
         </div>
-        <button className={styles.logoutBtn}>
+        <button className={styles.logoutBtn} onClick={() => logout()}>
           <LogOut size={16} />
           <span>Exit</span>
         </button>

@@ -4,9 +4,13 @@ import { TrendingUp, Activity, Crosshair, ArrowUpRight, ArrowDownRight, Clock, I
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import styles from "./page.module.css";
 import { motion } from "framer-motion";
+import { useState, useEffect } from "react";
+import { api } from "../lib/api";
+import { useWebSocket } from "../lib/useWebSocket";
 
 // Mock Data
-const performanceData = [
+// Fallback mock data when the DB is empty
+const mockPerformanceData = [
   { time: "09:15", value: 100000 },
   { time: "10:30", value: 102500 },
   { time: "11:45", value: 101800 },
@@ -15,19 +19,80 @@ const performanceData = [
   { time: "15:30", value: 108500 },
 ];
 
-const activePositions = [
+const mockPositions = [
   { symbol: "MON100", strategy: "Mean Reversion", entry: 2000, current: 2045, pnl: 2250, pnlPct: 2.3, stopLoss: 1960 },
   { symbol: "INFY", strategy: "Momentum", entry: 3500, current: 3520, pnl: 1200, pnlPct: 0.6, stopLoss: 3430 },
   { symbol: "TCS", strategy: "Trend Following", entry: 4100, current: 4050, pnl: -1500, pnlPct: -1.2, stopLoss: 4000 },
 ];
 
-const aiDecisions = [
+const mockDecisions = [
   { time: "14:22:05", action: "Stop Loss Updated", symbol: "INFY", detail: "Trail stop adjusted to ₹3430. Favorable volatility regime detected." },
   { time: "13:45:12", action: "Position Trimmed", symbol: "MON100", detail: "RSI indicating overbought conditions. Locked in 50% profits." },
   { time: "11:15:00", action: "Signal Rejected", symbol: "RELIANCE", detail: "Technical buy signal ignored due to bearish Perplexity sentiment score (0.2)." },
 ];
 
 export default function Dashboard() {
+  const [metrics, setMetrics] = useState({
+    netLiquidity: 125000,
+    liquidityChange: 3250,
+    winRate: 54.2,
+    sharpeRatio: 1.35,
+    activeStrategies: 3,
+    maxDrawdown: -16.8,
+  });
+  
+  const [performanceData, setPerformanceData] = useState(mockPerformanceData);
+  const [activePositions, setActivePositions] = useState(mockPositions);
+  const [aiDecisions, setAiDecisions] = useState(mockDecisions);
+
+  // Initialize Data from Backend REST API
+  useEffect(() => {
+    const fetchInitials = async () => {
+      try {
+        const riskMetrics = await api.get("/risk/portfolio-metrics");
+        if (riskMetrics) {
+          setMetrics(prev => ({ ...prev, ...riskMetrics }));
+        }
+        const openPos = await api.get("/risk/positions");
+        if (openPos instanceof Array && openPos.length > 0) {
+          setActivePositions(openPos);
+        }
+      } catch (err) {
+        console.log("Using local UI fallbacks as backend DB is not seeded yet.");
+      }
+    };
+    fetchInitials();
+  }, []);
+
+  // Hydrate Live Streams via WebSockets
+  const { isConnected: isAlertWsConnected } = useWebSocket("/ws/alerts/notifications", {
+    onMessage: (newAlert) => {
+      if (newAlert) {
+        setAiDecisions(prev => {
+          const updated = [newAlert, ...prev];
+          return updated.slice(0, 50); // Keep last 50 decisions
+        });
+      }
+    }
+  });
+
+  const { isConnected: isPosWsConnected } = useWebSocket("/ws/portfolio/positions", {
+    onMessage: (newPosUpdate) => {
+      if (newPosUpdate) {
+        setActivePositions(prev => {
+          const index = prev.findIndex(p => p.symbol === newPosUpdate.symbol);
+          if (index > -1) {
+            const updated = [...prev];
+            updated[index] = { ...updated[index], ...newPosUpdate };
+            return updated;
+          } else {
+            return [newPosUpdate, ...prev];
+          }
+        });
+      }
+    }
+  });
+
   const containerVariants = {
     hidden: { opacity: 0 },
     show: { opacity: 1, transition: { staggerChildren: 0.1 } }
@@ -63,9 +128,12 @@ export default function Dashboard() {
             <span className={styles.metricLabel}>Net Liquidity</span>
             <Activity size={16} className={styles.metricIcon} />
           </div>
-          <div className={styles.metricValue}>₹1,25,000</div>
+          <div className={styles.metricValue}>₹{metrics.netLiquidity.toLocaleString()}</div>
           <div className={styles.metricMeta}>
-            <span className={styles.positive}>+₹3,250 (+2.6%)</span> Today
+            <span className={metrics.liquidityChange >= 0 ? styles.positive : styles.negative}>
+              {metrics.liquidityChange >= 0 ? "+" : ""}
+              ₹{Math.abs(metrics.liquidityChange).toLocaleString()} 
+            </span> Today
           </div>
         </motion.div>
 
@@ -74,9 +142,9 @@ export default function Dashboard() {
             <span className={styles.metricLabel}>Win Rate (30D)</span>
             <Crosshair size={16} className={styles.metricIcon} />
           </div>
-          <div className={styles.metricValue}>54.2%</div>
+          <div className={styles.metricValue}>{metrics.winRate}%</div>
           <div className={styles.metricMeta}>
-            Sharpe Ratio: <span className={styles.highlight}>1.35</span>
+            Sharpe Ratio: <span className={styles.highlight}>{metrics.sharpeRatio}</span>
           </div>
         </motion.div>
 
@@ -85,7 +153,7 @@ export default function Dashboard() {
             <span className={styles.metricLabel}>Active Strategies</span>
             <TrendingUp size={16} className={styles.metricIcon} />
           </div>
-          <div className={styles.metricValue}>3</div>
+          <div className={styles.metricValue}>{metrics.activeStrategies}</div>
           <div className={styles.metricMeta}>
             Risk Exposure: <span className={styles.highlight}>Medium</span>
           </div>
@@ -96,7 +164,7 @@ export default function Dashboard() {
             <span className={styles.metricLabel}>Max Drawdown</span>
             <ArrowDownRight size={16} className={styles.metricIcon} />
           </div>
-          <div className={styles.metricValue}>-16.8%</div>
+          <div className={styles.metricValue}>{metrics.maxDrawdown}%</div>
           <div className={styles.metricMeta}>
             Limit set at: <span className={styles.highlight}>-20.0%</span>
           </div>

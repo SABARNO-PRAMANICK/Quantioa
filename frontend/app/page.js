@@ -4,6 +4,7 @@ import { useRef } from "react";
 import styles from "./page.module.css";
 import SplineBackground from "./components/SplineBackground";
 import { motion, useScroll, useTransform, useSpring } from "framer-motion";
+import Link from "next/link";
 
 /* Scattered background shapes — deterministic positions */
 const BG_SHAPES = [
@@ -101,7 +102,7 @@ export default function Home() {
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.8, ease: "easeOut" }}
       >
-        <a href="/" className={styles.logo}>Q</a>
+        <Link href="/" className={styles.logo}>Q</Link>
         <div className={styles.navLinks}>
           <a href="#features" className={styles.navLink}>About</a>
           <a href="#how-it-works" className={styles.navLink}>How It Works</a>
@@ -313,7 +314,7 @@ export default function Home() {
       {/* ─── Footer ────────────────────────────────────────────────────── */}
       <footer className={styles.footer} id="footer">
         <div className={styles.footerContainer}>
-          <a href="/" className={styles.footerLogo}>Q</a>
+          <Link href="/" className={styles.footerLogo}>Q</Link>
           <div className={styles.footerLinks}>
             <a href="#features" className={styles.footerLink}>Features</a>
             <a href="/docs" className={styles.footerLink}>Documentation</a>

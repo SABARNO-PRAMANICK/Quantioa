@@ -7,17 +7,28 @@ import { useState } from "react";
 import styles from "../login/layout.module.css";
 import { motion } from "framer-motion";
 
-export default function RegisterPage() {
-  const router = useRouter();
-  const [isLoading, setIsLoading] = useState(false);
+import { useAuth } from "../context/AuthContext";
 
-  const handleRegister = (e) => {
+export default function RegisterPage() {
+  const { register } = useAuth();
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+
+  const handleRegister = async (e) => {
     e.preventDefault();
     setIsLoading(true);
-    // Simulate API registration
-    setTimeout(() => {
-      router.push("/dashboard");
-    }, 1500);
+    setErrorMsg("");
+    
+    // We only need email and password for the actual API call right now per the PRD,
+    // though the UI collects more fields.
+    const email = e.target[2].value; // Corporate Email
+    const password = e.target[4].value; // Password
+    
+    const result = await register(email, password);
+    if (!result.success) {
+      setErrorMsg(result.error);
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -33,6 +44,7 @@ export default function RegisterPage() {
       </div>
 
       <form className={styles.form} onSubmit={handleRegister}>
+        {errorMsg && <div style={{ color: '#ef4444', fontSize: '0.85rem', padding: '12px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '8px' }}>{errorMsg}</div>}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
           <div className={styles.inputGroup}>
             <label className={styles.label}>First Name</label>

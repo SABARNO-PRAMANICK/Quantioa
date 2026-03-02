@@ -43,13 +43,19 @@ export const metadata = {
   },
 };
 
+import { AuthProvider } from "./context/AuthContext";
+
 export default function RootLayout({ children }) {
   return (
     <html
       lang="en"
       className={`${inter.variable} ${silkscreen.variable} ${spaceMono.variable}`}
     >
-      <body>{children}</body>
+      <body>
+        <AuthProvider>
+          {children}
+        </AuthProvider>
+      </body>
     </html>
   );
 }

@@ -7,17 +7,27 @@ import { useState } from "react";
 import styles from "./layout.module.css";
 import { motion } from "framer-motion";
 
-export default function LoginPage() {
-  const router = useRouter();
-  const [isLoading, setIsLoading] = useState(false);
+import { useAuth } from "../context/AuthContext";
 
-  const handleLogin = (e) => {
+export default function LoginPage() {
+  const { login } = useAuth();
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+
+  const handleLogin = async (e) => {
     e.preventDefault();
     setIsLoading(true);
-    // Simulate API call
-    setTimeout(() => {
-      router.push("/dashboard");
-    }, 1000);
+    setErrorMsg("");
+    
+    // Get form data
+    const email = e.target[0].value;
+    const password = e.target[1].value;
+    
+    const result = await login(email, password);
+    if (!result.success) {
+      setErrorMsg(result.error);
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -33,6 +43,7 @@ export default function LoginPage() {
       </div>
 
       <form className={styles.form} onSubmit={handleLogin}>
+        {errorMsg && <div style={{ color: '#ef4444', fontSize: '0.85rem', padding: '12px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '8px' }}>{errorMsg}</div>}
         <div className={styles.inputGroup}>
           <label className={styles.label}>Email Address</label>
           <div className={styles.inputWrapper}>
