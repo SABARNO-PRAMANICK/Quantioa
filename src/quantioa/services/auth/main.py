@@ -13,6 +13,7 @@ Handles:
 from __future__ import annotations
 
 import logging
+import os
 import time
 import uuid
 from collections import defaultdict
@@ -36,10 +37,13 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Quantioa Auth Service", version="0.1.0")
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
+# Production: set CORS_ORIGINS="https://app.quantioa.com"
+
+_cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:5173")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173"],  # Dev frontends
+    allow_origins=[o.strip() for o in _cors_origins.split(",")],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -97,7 +101,24 @@ def _clear_attempts(email: str) -> None:
 # Format: {email: {id, email, password_hash, role, full_name, created_at}}
 _users: dict[str, dict[str, Any]] = {}
 _token_store: TokenStore | None = None
-_db_available: bool | None = None  # Lazily detected
+_session_factory = None  # Lazily resolved
+
+
+def _get_db_session():
+    """Return a DB session factory, or None if unavailable.
+
+    Caches the factory after first successful import to avoid
+    re-importing on every request.
+    """
+    global _session_factory
+    if _session_factory is not None:
+        return _session_factory
+    try:
+        from quantioa.db.engine import get_session_factory
+        _session_factory = get_session_factory()
+        return _session_factory
+    except Exception:
+        return None
 
 
 def _get_token_store() -> TokenStore:
@@ -265,34 +286,34 @@ async def register(req: RegisterRequest):
     full_name = f"{req.first_name} {req.last_name}".strip()
 
     # Try database first
-    try:
-        from quantioa.db.engine import get_session_factory
-        factory = get_session_factory()
-        async with factory() as db:
-            existing_user = await UserRepo.get_by_email(db, req.email)
-            if existing_user:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="Email already registered",
+    factory = _get_db_session()
+    if factory is not None:
+        try:
+            async with factory() as db:
+                existing_user = await UserRepo.get_by_email(db, req.email)
+                if existing_user:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Email already registered",
+                    )
+                user = await UserRepo.create(
+                    db,
+                    email=req.email,
+                    password_hash=password_hash,
+                    full_name=full_name,
                 )
-            user = await UserRepo.create(
-                db,
-                email=req.email,
-                password_hash=password_hash,
-                full_name=full_name,
-            )
-            await db.commit()
-            logger.info("User registered (DB): %s (id=%s)", req.email, user.id)
-            return UserResponse(
-                id=str(user.id),
-                email=user.email,
-                role=user.role,
-                created_at=user.created_at.isoformat(),
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning("Database unavailable, using in-memory fallback: %s", e)
+                await db.commit()
+                logger.info("User registered (DB): %s (id=%s)", req.email, user.id)
+                return UserResponse(
+                    id=str(user.id),
+                    email=user.email,
+                    role=user.role,
+                    created_at=user.created_at.isoformat(),
+                )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning("DB connection failed, falling back to in-memory: %s", e)
 
     # Fallback: in-memory
     if req.email in _users:
@@ -336,35 +357,35 @@ async def login(req: LoginRequest):
     _check_rate_limit(req.email)
 
     # Try database first
-    try:
-        from quantioa.db.engine import get_session_factory
-        factory = get_session_factory()
-        async with factory() as db:
-            user = await UserRepo.get_by_email(db, req.email)
-            if user is None:
-                _record_failed_attempt(req.email)
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid email or password",
-                )
-            if not bcrypt.checkpw(
-                req.password.encode("utf-8"),
-                user.password_hash.encode("utf-8"),
-            ):
-                _record_failed_attempt(req.email)
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid email or password",
-                )
-            _clear_attempts(req.email)
-            await UserRepo.update_last_login(db, user.id)
-            await db.commit()
-            logger.info("User logged in (DB): %s", req.email)
-            return _issue_tokens(str(user.id), user.email, user.role)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning("Database unavailable, using in-memory fallback: %s", e)
+    factory = _get_db_session()
+    if factory is not None:
+        try:
+            async with factory() as db:
+                user = await UserRepo.get_by_email(db, req.email)
+                if user is None:
+                    _record_failed_attempt(req.email)
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Invalid email or password",
+                    )
+                if not bcrypt.checkpw(
+                    req.password.encode("utf-8"),
+                    user.password_hash.encode("utf-8"),
+                ):
+                    _record_failed_attempt(req.email)
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Invalid email or password",
+                    )
+                _clear_attempts(req.email)
+                await UserRepo.update_last_login(db, user.id)
+                await db.commit()
+                logger.info("User logged in (DB): %s", req.email)
+                return _issue_tokens(str(user.id), user.email, user.role)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning("DB connection failed, falling back to in-memory: %s", e)
 
     # Fallback: in-memory
     user_dict = _users.get(req.email)
@@ -417,15 +438,18 @@ async def get_me(user: dict = Depends(get_current_user)):
     full_name = None
 
     # Try DB lookup
-    try:
-        from quantioa.db.engine import get_session_factory
-        factory = get_session_factory()
-        async with factory() as db:
-            user_db = await UserRepo.get_by_id(db, uuid.UUID(user["sub"]))
-            if user_db:
-                full_name = user_db.full_name
-    except Exception:
-        # Fallback to in-memory
+    factory = _get_db_session()
+    if factory is not None:
+        try:
+            async with factory() as db:
+                user_db = await UserRepo.get_by_id(db, uuid.UUID(user["sub"]))
+                if user_db:
+                    full_name = user_db.full_name
+        except Exception:
+            pass
+
+    # Fallback to in-memory
+    if full_name is None:
         for u in _users.values():
             if u["id"] == user["sub"]:
                 full_name = u.get("full_name")

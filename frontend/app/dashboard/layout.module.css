@@ -278,6 +278,15 @@
   color: var(--red-200);
 }
 
+.avatarInitials {
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--red-200);
+  user-select: none;
+}
+
 .userInfo {
   display: flex;
   flex-direction: column;

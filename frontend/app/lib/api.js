@@ -12,23 +12,74 @@ class APIError extends Error {
   }
 }
 
-async function handleResponse(response) {
+// ── Token Refresh ────────────────────────────────────────────────────────────
+
+let _refreshPromise = null; // Mutex: only one refresh at a time
+
+/**
+ * Attempt to refresh the access token using the stored refresh token.
+ * Returns the new access token on success, or null on failure.
+ * Uses a mutex so concurrent 401s don't fire multiple refresh requests.
+ */
+export async function refreshAccessToken() {
+  // If a refresh is already in flight, wait for it
+  if (_refreshPromise) return _refreshPromise;
+
+  const refreshToken = localStorage.getItem("refresh_token");
+  if (!refreshToken) return null;
+
+  _refreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/token/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+
+      if (!res.ok) {
+        // Refresh token itself is expired/invalid — force logout
+        return null;
+      }
+
+      const data = await res.json();
+      localStorage.setItem("access_token", data.access_token);
+      localStorage.setItem("refresh_token", data.refresh_token);
+      return data.access_token;
+    } catch {
+      return null;
+    } finally {
+      _refreshPromise = null;
+    }
+  })();
+
+  return _refreshPromise;
+}
+
+// ── Response Handler with 401 Retry ──────────────────────────────────────────
+
+async function handleResponse(response, retryFn) {
   if (!response.ok) {
-    // Attempt to handle 401 Unauthorized globally (Token Expiry)
-    if (response.status === 401) {
+    // 401 → attempt silent token refresh + retry (once)
+    if (response.status === 401 && retryFn) {
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        // Retry the original request with the fresh token
+        const retryRes = await retryFn(newToken);
+        // Pass null for retryFn so we don't infinite-loop
+        return handleResponse(retryRes, null);
+      }
+      // Refresh failed — fire logout event
       if (typeof window !== "undefined") {
-        // Simple token refresh could go here, but for now we dispatch an event
-        // so the AuthContext can pick it up and log the user out / refresh
-        window.dispatchEvent(new Event('auth:unauthorized'));
+        window.dispatchEvent(new Event("auth:unauthorized"));
       }
     }
-    
+
     let errorMessage = "API Error";
     try {
       const errorData = await response.json();
       errorMessage = errorData.detail || errorData.error || response.statusText;
-    } catch (e) {
-      // Fallback to text
+    } catch {
+      // Fallback to generic message
     }
     throw new APIError(errorMessage, response.status);
   }
@@ -37,13 +88,12 @@ async function handleResponse(response) {
   if (response.status === 204) {
     return null;
   }
-  
+
   return response.json();
 }
 
-/**
- * Core API Client
- */
+// ── Core API Client ──────────────────────────────────────────────────────────
+
 export const api = {
   get: async (endpoint) => {
     const res = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -53,7 +103,15 @@ export const api = {
         ...getAuthHeaders(),
       },
     });
-    return handleResponse(res);
+    return handleResponse(res, (newToken) =>
+      fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${newToken}`,
+        },
+      })
+    );
   },
 
   post: async (endpoint, data) => {
@@ -65,7 +123,16 @@ export const api = {
       },
       body: JSON.stringify(data),
     });
-    return handleResponse(res);
+    return handleResponse(res, (newToken) =>
+      fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${newToken}`,
+        },
+        body: JSON.stringify(data),
+      })
+    );
   },
 
   put: async (endpoint, data) => {
@@ -77,7 +144,16 @@ export const api = {
       },
       body: JSON.stringify(data),
     });
-    return handleResponse(res);
+    return handleResponse(res, (newToken) =>
+      fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${newToken}`,
+        },
+        body: JSON.stringify(data),
+      })
+    );
   },
 
   delete: async (endpoint) => {
@@ -88,6 +164,14 @@ export const api = {
         ...getAuthHeaders(),
       },
     });
-    return handleResponse(res);
+    return handleResponse(res, (newToken) =>
+      fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${newToken}`,
+        },
+      })
+    );
   },
 };
