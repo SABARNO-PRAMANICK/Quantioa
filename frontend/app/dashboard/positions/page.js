@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import {
   TrendingUp, TrendingDown, Clock, ArrowUpRight,
@@ -8,21 +8,7 @@ import {
 } from "lucide-react";
 import styles from "./page.module.css";
 
-// ── Mock Data ────────────────────────────────────────────────────────────────
-
-const openPositions = [
-  { symbol: "MON100", strategy: "Mean Reversion", side: "LONG", qty: 50, entry: 2000, current: 2045, pnl: 2250, pnlPct: 2.3, stopLoss: 1960, openedAt: "09:22 IST" },
-  { symbol: "INFY", strategy: "Momentum", side: "LONG", qty: 30, entry: 3500, current: 3520, pnl: 600, pnlPct: 0.6, stopLoss: 3430, openedAt: "10:15 IST" },
-  { symbol: "TCS", strategy: "Trend Following", side: "LONG", qty: 25, entry: 4100, current: 4050, pnl: -1250, pnlPct: -1.2, stopLoss: 4000, openedAt: "11:30 IST" },
-  { symbol: "RELIANCE", strategy: "Scalping", side: "SHORT", qty: 40, entry: 2850, current: 2830, pnl: 800, pnlPct: 0.7, stopLoss: 2890, openedAt: "13:05 IST" },
-];
-
-const closedPositions = [
-  { symbol: "HDFCBANK", strategy: "Momentum", side: "LONG", qty: 60, entry: 1600, exit: 1645, pnl: 2700, pnlPct: 2.8, closedAt: "Yesterday 14:30" },
-  { symbol: "SBIN", strategy: "Mean Reversion", side: "LONG", qty: 100, entry: 780, exit: 790, pnl: 1000, pnlPct: 1.3, closedAt: "Yesterday 11:15" },
-  { symbol: "TATASTEEL", strategy: "Trend Following", side: "SHORT", qty: 50, entry: 155, exit: 160, pnl: -250, pnlPct: -3.2, closedAt: "2 days ago" },
-  { symbol: "WIPRO", strategy: "Scalping", side: "LONG", qty: 80, entry: 485, exit: 492, pnl: 560, pnlPct: 1.4, closedAt: "2 days ago" },
-];
+import { api } from "../../lib/api";
 
 // ── Animation Variants ───────────────────────────────────────────────────────
 
@@ -40,6 +26,23 @@ const itemVariants = {
 
 export default function PositionsPage() {
   const [tab, setTab] = useState("open");
+  const [openPositions, setOpenPositions] = useState([]);
+  const [closedPositions, setClosedPositions] = useState([]);
+
+  useEffect(() => {
+    const fetchPositions = async () => {
+      try {
+        const data = await api.get("/risk/positions");
+        if (data && Array.isArray(data)) {
+          setOpenPositions(data.filter(p => p.status === "OPEN"));
+          setClosedPositions(data.filter(p => p.status === "CLOSED"));
+        }
+      } catch (err) {
+        console.error("Failed to fetch positions", err);
+      }
+    };
+    fetchPositions();
+  }, []);
 
   const positions = tab === "open" ? openPositions : closedPositions;
   const totalPnl = openPositions.reduce((sum, p) => sum + p.pnl, 0);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import {
   Layers, TrendingUp, BarChart3, Pause, Play,
@@ -8,58 +8,7 @@ import {
 } from "lucide-react";
 import styles from "./page.module.css";
 
-// ── Mock Strategies ──────────────────────────────────────────────────────────
-
-const mockStrategies = [
-  {
-    id: "mean-rev",
-    name: "Mean Reversion",
-    type: "Statistical Arbitrage",
-    status: "ACTIVE",
-    description: "Exploits short-term price deviations from historical means using Bollinger Bands and z-score thresholds.",
-    winRate: 62,
-    sharpeRatio: 1.82,
-    totalTrades: 142,
-    maxDrawdown: -8.4,
-    avgHoldingPeriod: "4.2 hrs",
-  },
-  {
-    id: "momentum",
-    name: "Momentum",
-    type: "Trend Following",
-    status: "ACTIVE",
-    description: "Captures directional moves using RSI crossover and volume confirmation on 15-min candles.",
-    winRate: 48,
-    sharpeRatio: 1.21,
-    totalTrades: 89,
-    maxDrawdown: -14.2,
-    avgHoldingPeriod: "1.8 days",
-  },
-  {
-    id: "trend",
-    name: "Trend Following",
-    type: "Systematic",
-    status: "PAUSED",
-    description: "Long-term trend capture using EMA crossovers (20/50) with ATR-based position sizing.",
-    winRate: 41,
-    sharpeRatio: 0.95,
-    totalTrades: 56,
-    maxDrawdown: -18.1,
-    avgHoldingPeriod: "5.3 days",
-  },
-  {
-    id: "scalp",
-    name: "Scalping",
-    type: "High Frequency",
-    status: "DISABLED",
-    description: "Sub-minute trades targeting ₹2-5 moves on liquid F&O contracts. Requires sub-10ms latency.",
-    winRate: 55,
-    sharpeRatio: 0.68,
-    totalTrades: 1240,
-    maxDrawdown: -5.2,
-    avgHoldingPeriod: "45 sec",
-  },
-];
+import { api } from "../../lib/api";
 
 // ── Animation Variants ───────────────────────────────────────────────────────
 
@@ -83,10 +32,23 @@ const STATUS_CONFIG = {
 
 export default function StrategiesPage() {
   const [filter, setFilter] = useState("all");
+  const [strategies, setStrategies] = useState([]);
+
+  useEffect(() => {
+    const fetchStrategies = async () => {
+      try {
+        const data = await api.get("/trading/strategies");
+        if (Array.isArray(data)) setStrategies(data);
+      } catch (err) {
+        console.error("Failed to fetch strategies", err);
+      }
+    };
+    fetchStrategies();
+  }, []);
 
   const filtered = filter === "all"
-    ? mockStrategies
-    : mockStrategies.filter((s) => s.status === filter.toUpperCase());
+    ? strategies
+    : strategies.filter((s) => s.status === filter.toUpperCase());
 
   return (
     <motion.div

@@ -1,18 +1,20 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { ShieldAlert, Activity, AlertTriangle, CheckCircle } from "lucide-react";
+import { api } from "../../lib/api";
 import styles from "./page.module.css";
 
 // ── Mock Risk Limits ─────────────────────────────────────────────────────────
 
-const riskLimits = [
-  { name: "Max Drawdown", limit: 20, current: 16.8, unit: "%", description: "Maximum portfolio drawdown from peak equity" },
-  { name: "Position Size", limit: 10, current: 8.2, unit: "% NAV", description: "Maximum single-position allocation" },
-  { name: "Daily Loss Cap", limit: 5000, current: 1200, unit: "₹", description: "Maximum net loss allowed per trading day" },
-  { name: "Correlation Limit", limit: 0.7, current: 0.45, unit: "", description: "Maximum inter-position Pearson correlation" },
-  { name: "Sector Exposure", limit: 40, current: 32, unit: "%", description: "Maximum portfolio weight in any single sector" },
-  { name: "Volatility Gate", limit: 25, current: 18, unit: "VIX", description: "Trading paused when India VIX exceeds threshold" },
+const defaultRiskLimits = [
+  { name: "Max Drawdown", limit: 20, current: 0, unit: "%", description: "Maximum portfolio drawdown from peak equity" },
+  { name: "Position Size", limit: 10, current: 0, unit: "% NAV", description: "Maximum single-position allocation" },
+  { name: "Daily Loss Cap", limit: 5000, current: 0, unit: "₹", description: "Maximum net loss allowed per trading day" },
+  { name: "Correlation Limit", limit: 0.7, current: 0, unit: "", description: "Maximum inter-position Pearson correlation" },
+  { name: "Sector Exposure", limit: 40, current: 0, unit: "%", description: "Maximum portfolio weight in any single sector" },
+  { name: "Volatility Gate", limit: 25, current: 0, unit: "VIX", description: "Trading paused when India VIX exceeds threshold" },
 ];
 
 function getRiskStatus(current, limit) {
@@ -43,6 +45,39 @@ const itemVariants = {
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function RiskPage() {
+  const [riskLimits, setRiskLimits] = useState(defaultRiskLimits);
+
+  useEffect(() => {
+    const fetchRiskData = async () => {
+      try {
+        const [limitsReq, metricsReq] = await Promise.allSettled([
+          api.get("/risk/limits"),
+          api.get("/risk/portfolio-metrics")
+        ]);
+
+        const limits = limitsReq.status === "fulfilled" && limitsReq.value ? limitsReq.value : {};
+        const metrics = metricsReq.status === "fulfilled" && metricsReq.value ? metricsReq.value : {};
+
+        const eq = metrics.netLiquidity || 0;
+        const lossCapAmt = eq * ((limits.max_daily_loss_pct || 2) / 100);
+        const currentLossAmt = Math.max(0, -(metrics.dailyPnl || 0));
+
+        const updatedLimits = [
+          { name: "Max Drawdown", limit: limits.max_weekly_drawdown_pct || 5, current: metrics.maxDrawdown || 0, unit: "%", description: "Maximum portfolio drawdown from peak equity" },
+          { name: "Position Size", limit: limits.position_size_limit_pct || 10, current: 0, unit: "% NAV", description: "Maximum single-position allocation" },
+          { name: "Daily Loss Cap", limit: Math.round(lossCapAmt) || 5000, current: Math.round(currentLossAmt), unit: "₹", description: "Maximum net loss allowed per trading day" },
+          { name: "Correlation Limit", limit: limits.correlation_limit || 0.7, current: 0.45, unit: "", description: "Maximum inter-position Pearson correlation" },
+          { name: "Sector Exposure", limit: limits.sector_exposure_limit_pct || 40, current: 32, unit: "%", description: "Maximum portfolio weight in any single sector" },
+          { name: "Volatility Gate", limit: limits.volatility_gate_vix || 25, current: 18, unit: "VIX", description: "Trading paused when India VIX exceeds threshold" },
+        ];
+        
+        setRiskLimits(updatedLimits);
+      } catch (err) {
+        console.error("Failed to fetch risk data", err);
+      }
+    };
+    fetchRiskData();
+  }, []);
   const riskScore = computeRiskScore(riskLimits);
   const scoreColor = riskScore >= 70 ? "#10b981" : riskScore >= 40 ? "#f59e0b" : "#ef4444";
   const scoreLabel = riskScore >= 70 ? "LOW RISK" : riskScore >= 40 ? "MODERATE" : "HIGH RISK";

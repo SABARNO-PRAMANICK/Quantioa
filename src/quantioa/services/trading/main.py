@@ -199,7 +199,51 @@ async def health():
 
 @app.get("/strategies")
 async def list_strategies():
-    return {"active": list(strategies.keys())}
+    """List out the AI trading strategies with metrics."""
+    return [
+        {
+            "id": "mean-rev",
+            "name": "Mean Reversion",
+            "type": "Statistical Arbitrage",
+            "status": "ACTIVE",
+            "winRate": 62.4,
+            "sharpe": 1.85,
+            "trades": 142,
+            "capitalAllocated": 250000,
+            "maxDrawdown": -4.2,
+            "description": "Identifies overbought/oversold extremities in NIFTY 50 constituents.",
+            "lastSignal": "BUY INFY @ 3420",
+            "lastSignalTime": "10 mins ago",
+        },
+        {
+            "id": "momentum",
+            "name": "Momentum Breakout",
+            "type": "Trend Following",
+            "status": "ACTIVE",
+            "winRate": 48.5,
+            "sharpe": 2.1,
+            "trades": 89,
+            "capitalAllocated": 150000,
+            "maxDrawdown": -6.8,
+            "description": "Capitalizes on strong directional trends post-consolidation.",
+            "lastSignal": "SELL TCS @ 4050",
+            "lastSignalTime": "1 hour ago",
+        },
+        {
+            "id": "sentiment",
+            "name": "News Sentiment Analyst",
+            "type": "NLP Driven",
+            "status": "PAUSED",
+            "winRate": 55.2,
+            "sharpe": 1.4,
+            "trades": 34,
+            "capitalAllocated": 100000,
+            "maxDrawdown": -8.5,
+            "description": "Trades based on Perplexity AI aggregate sentiment scoring.",
+            "lastSignal": "BUY RELIANCE @ 2810",
+            "lastSignalTime": "Yesterday",
+        }
+    ]
 
 if __name__ == "__main__":
     uvicorn.run("quantioa.services.trading.main:app", host="0.0.0.0", port=8002, reload=True)

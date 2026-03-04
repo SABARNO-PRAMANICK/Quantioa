@@ -15,29 +15,6 @@ import { api } from "../lib/api";
 import { useWebSocket } from "../lib/useWebSocket";
 import { useAuth } from "../context/AuthContext";
 
-// ── Mock Data ────────────────────────────────────────────────────────────────
-
-const mockPerformanceData = [
-  { time: "09:15", value: 100000 },
-  { time: "10:30", value: 102500 },
-  { time: "11:45", value: 101800 },
-  { time: "13:00", value: 104200 },
-  { time: "14:15", value: 103900 },
-  { time: "15:30", value: 108500 },
-];
-
-const mockPositions = [
-  { symbol: "MON100", strategy: "Mean Reversion", entry: 2000, current: 2045, pnl: 2250, pnlPct: 2.3, stopLoss: 1960 },
-  { symbol: "INFY", strategy: "Momentum", entry: 3500, current: 3520, pnl: 1200, pnlPct: 0.6, stopLoss: 3430 },
-  { symbol: "TCS", strategy: "Trend Following", entry: 4100, current: 4050, pnl: -1500, pnlPct: -1.2, stopLoss: 4000 },
-];
-
-const mockDecisions = [
-  { time: "14:22:05", action: "Stop Loss Updated", symbol: "INFY", detail: "Trail stop adjusted to ₹3430. Favorable volatility regime detected." },
-  { time: "13:45:12", action: "Position Trimmed", symbol: "MON100", detail: "RSI indicating overbought conditions. Locked in 50% profits." },
-  { time: "11:15:00", action: "Signal Rejected", symbol: "RELIANCE", detail: "Technical buy signal ignored due to bearish Perplexity sentiment score (0.2)." },
-];
-
 // ── Animated Counter Hook ────────────────────────────────────────────────────
 
 function useAnimatedCounter(target, duration = 1200) {
@@ -129,17 +106,17 @@ export default function Dashboard() {
   const session = getMarketSession();
 
   const [metrics, setMetrics] = useState({
-    netLiquidity: 125000,
-    liquidityChange: 3250,
-    winRate: 54.2,
-    sharpeRatio: 1.35,
-    activeStrategies: 3,
-    maxDrawdown: -16.8,
+    netLiquidity: 0,
+    liquidityChange: 0,
+    winRate: 0,
+    sharpeRatio: 0,
+    activeStrategies: 0,
+    maxDrawdown: 0,
   });
 
-  const [performanceData, setPerformanceData] = useState(mockPerformanceData);
-  const [activePositions, setActivePositions] = useState(mockPositions);
-  const [aiDecisions, setAiDecisions] = useState(mockDecisions);
+  const [performanceData, setPerformanceData] = useState([]);
+  const [activePositions, setActivePositions] = useState([]);
+  const [aiDecisions, setAiDecisions] = useState([]);
 
   // Kill switch state
   const [killSwitchActive, setKillSwitchActive] = useState(false);
