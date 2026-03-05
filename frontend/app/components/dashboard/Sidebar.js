@@ -10,7 +10,7 @@ const navItems = [
   { icon: Home, label: "Dashboard", href: "/dashboard" },
   { icon: PieChart, label: "Positions", href: "/dashboard/positions" },
   { icon: Layers, label: "Strategies", href: "/dashboard/strategies" },
-  { icon: Code, label: "API Keys", href: "/dashboard/api" },
+  { icon: Code, label: "Broker Connections", href: "/dashboard/api" },
   { icon: ShieldAlert, label: "Risk Limits", href: "/dashboard/risk" },
   { icon: Settings, label: "Settings", href: "/dashboard/settings" },
 ];

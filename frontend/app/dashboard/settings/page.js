@@ -48,12 +48,15 @@ export default function SettingsPage() {
   };
 
   const handleDisconnect = async (provider) => {
-    // In a full implementation, you'd hit a DELETE endpoint
-    // For now we optimistically update the UI to demonstrate the action.
-    alert(`This would revoke the ${provider} access token in TokenStore.`);
-    const updatedBrokers = { ...brokers };
-    updatedBrokers[provider].connected = false;
-    setBrokers(updatedBrokers);
+    try {
+      await api.delete(`/auth/broker/${provider}/disconnect`);
+      const updatedBrokers = { ...brokers };
+      updatedBrokers[provider] = { connected: false };
+      setBrokers(updatedBrokers);
+    } catch (err) {
+      console.error(`Failed to disconnect ${provider}:`, err);
+      alert(`Could not disconnect ${provider}. Please try again.`);
+    }
   };
 
   if (isLoading) {

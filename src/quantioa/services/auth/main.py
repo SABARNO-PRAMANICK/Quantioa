@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from quantioa.broker.token_store import TokenStore
 from quantioa.config import settings
 from quantioa.db.engine import get_db
-from quantioa.db.crud import UserRepo
+from quantioa.db.crud import UserRepo, BrokerAccountRepo
 from quantioa.api.security import get_current_user
 
 logger = logging.getLogger(__name__)
@@ -457,6 +457,29 @@ async def upstox_callback(
         store = _get_token_store()
         store.save(user_id, "UPSTOX", token_pair)
 
+        # Persist to PostgreSQL for durability
+        try:
+            from quantioa.db.engine import get_session_factory
+            factory = get_session_factory()
+            async with factory() as db:
+                expires_dt = None
+                if token_pair.expires_at and token_pair.expires_at > 0:
+                    expires_dt = datetime.fromtimestamp(token_pair.expires_at, tz=timezone.utc)
+                await BrokerAccountRepo.upsert(
+                    db,
+                    user_id=user_id,
+                    broker_type="UPSTOX",
+                    broker_user_id=token_pair.user_id or "",
+                    access_token=token_pair.access_token,
+                    refresh_token=token_pair.refresh_token or "",
+                    token_expires_at=expires_dt,
+                    exchanges=token_pair.exchanges or [],
+                )
+                await db.commit()
+                logger.info("Upstox tokens persisted to PostgreSQL for user=%s", user_id)
+        except Exception as db_err:
+            logger.warning("Could not persist Upstox tokens to DB (non-fatal): %s", db_err, exc_info=True)
+
         logger.info(
             "Upstox OAuth complete: user=%s, upstox_user=%s, exchanges=%s",
             user_id,
@@ -520,6 +543,29 @@ async def zerodha_callback(
         store = _get_token_store()
         store.save(user_id, "ZERODHA", token_pair)
 
+        # Persist to PostgreSQL for durability
+        try:
+            from quantioa.db.engine import get_session_factory
+            factory = get_session_factory()
+            async with factory() as db:
+                expires_dt = None
+                if token_pair.expires_at and token_pair.expires_at > 0:
+                    expires_dt = datetime.fromtimestamp(token_pair.expires_at, tz=timezone.utc)
+                await BrokerAccountRepo.upsert(
+                    db,
+                    user_id=user_id,
+                    broker_type="ZERODHA",
+                    broker_user_id=token_pair.user_id or "",
+                    access_token=token_pair.access_token,
+                    refresh_token=token_pair.refresh_token or "",
+                    token_expires_at=expires_dt,
+                    exchanges=token_pair.exchanges or [],
+                )
+                await db.commit()
+                logger.info("Zerodha tokens persisted to PostgreSQL for user=%s", user_id)
+        except Exception as db_err:
+            logger.warning("Could not persist Zerodha tokens to DB (non-fatal): %s", db_err, exc_info=True)
+
         logger.info(
             "Zerodha OAuth complete: user=%s, zerodha_user=%s",
             user_id,
@@ -549,25 +595,72 @@ async def zerodha_callback(
 
 
 @app.get("/broker/status")
-async def broker_token_status(user: dict = Depends(get_current_user)):
-    """Check which broker tokens are stored for the current user."""
-    store = _get_token_store()
+async def broker_token_status(
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check which broker accounts are linked for the current user.
+    
+    Queries PostgreSQL for durable broker connection state.
+    """
     user_id = user["sub"]
+    accounts = await BrokerAccountRepo.list_by_user(db, user_id)
 
-    upstox_token = store.load(user_id, "UPSTOX")
-    zerodha_token = store.load(user_id, "ZERODHA")
-
-    return {
+    result = {
         "user_id": user_id,
-        "upstox": {
-            "connected": upstox_token is not None,
-            "expired": upstox_token.is_expired if upstox_token else None,
-            "user_id": upstox_token.user_id if upstox_token else None,
-        },
-        "zerodha": {
-            "connected": zerodha_token is not None,
-            "expired": zerodha_token.is_expired if zerodha_token else None,
-            "user_id": zerodha_token.user_id if zerodha_token else None,
-        },
+        "upstox": {"connected": False},
+        "zerodha": {"connected": False},
     }
+
+    for acct in accounts:
+        key = acct.broker_type.lower()
+        if key in result:
+            is_expired = None
+            if acct.token_expires_at:
+                try:
+                    is_expired = acct.token_expires_at < datetime.now(timezone.utc)
+                except Exception:
+                    is_expired = None
+            result[key] = {
+                "connected": acct.is_active,
+                "broker_user_id": acct.broker_user_id or "",
+                "exchanges": acct.exchanges or [],
+                "connected_at": acct.connected_at.isoformat() if acct.connected_at else None,
+                "expired": is_expired,
+            }
+
+    return result
+
+
+@app.delete("/broker/{broker_type}/disconnect")
+async def disconnect_broker(
+    broker_type: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Disconnect a broker account for the current user.
+    
+    Sets is_active=False and clears tokens from both Postgres and TokenStore.
+    """
+    user_id = user["sub"]
+    broker_upper = broker_type.upper()
+
+    if broker_upper not in ("UPSTOX", "ZERODHA"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown broker type: {broker_type}",
+        )
+
+    await BrokerAccountRepo.disconnect(db, user_id, broker_upper)
+    await db.commit()
+
+    # Also clear from in-memory TokenStore
+    try:
+        store = _get_token_store()
+        store.delete(user_id, broker_upper)
+    except Exception:
+        pass
+
+    logger.info("Broker %s disconnected for user %s", broker_upper, user_id)
+    return {"status": "disconnected", "broker": broker_upper}
 

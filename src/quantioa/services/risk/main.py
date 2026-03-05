@@ -95,10 +95,25 @@ async def get_positions(user: dict[str, Any] = Depends(get_current_user), db: As
 @app.get("/limits")
 async def get_risk_limits(user: dict[str, Any] = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Get risk limit configurations for the user."""
-    user_row = await db.get(User, user["sub"])
+    try:
+        import uuid as _uuid_mod
+        uid = _uuid_mod.UUID(str(user["sub"]))  # validate UUID format
+        user_row = await db.get(User, uid)
+    except (ValueError, TypeError) as e:
+        logger.warning("Invalid user UUID in risk/limits: %s", e)
+        user_row = None
+
     if not user_row:
-        return {}
-    
+        # Return sensible defaults so the frontend never gets an empty response
+        return {
+            "max_daily_loss_pct": 2.0,
+            "max_weekly_drawdown_pct": 5.0,
+            "position_size_limit_pct": 10.0,
+            "correlation_limit": 0.7,
+            "sector_exposure_limit_pct": 40.0,
+            "volatility_gate_vix": 25.0,
+        }
+
     return {
         "max_daily_loss_pct": float(user_row.max_daily_loss_pct),
         "max_weekly_drawdown_pct": float(user_row.max_weekly_drawdown_pct),

@@ -73,7 +73,7 @@ export default function ApiKeysPage() {
     >
       <motion.div className={styles.pageHeader} variants={itemVariants}>
         <div>
-          <h1 className={styles.pageTitle}>API Keys</h1>
+          <h1 className={styles.pageTitle}>Broker Connections</h1>
           <p className={styles.pageSubtitle}>
             Manage programmatic access to the Quantioa trading engine.
           </p>

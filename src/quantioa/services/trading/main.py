@@ -8,10 +8,13 @@ import os
 from contextlib import asynccontextmanager
 import time
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel
 import uvicorn
 from aiokafka import AIOKafkaConsumer
 import httpx
+
+from quantioa.api.security import get_current_user
 
 from quantioa.config import settings
 from quantioa.engine.strategy import AITradingStrategy
@@ -197,53 +200,103 @@ async def process_ticks():
 async def health():
     return {"status": "healthy", "service": "trading-engine"}
 
+# ── Strategy Registry ────────────────────────────────────────────────────────
+# WARNING: This is in-memory and single-process only.
+# In a multi-worker deployment (e.g., gunicorn with multiple workers), each
+# worker has its own copy. For production, strategy state should be persisted
+# to PostgreSQL and loaded on startup.
+
+_strategy_registry = [
+    {
+        "id": "mean-rev",
+        "name": "Mean Reversion",
+        "type": "Statistical Arbitrage",
+        "status": "ACTIVE",
+        "winRate": 62.4,
+        "sharpe": 1.85,
+        "trades": 142,
+        "capitalAllocated": 250000,
+        "maxDrawdown": -4.2,
+        "description": "Identifies overbought/oversold extremities in NIFTY 50 constituents.",
+        "lastSignal": "BUY INFY @ 3420",
+        "lastSignalTime": "10 mins ago",
+    },
+    {
+        "id": "momentum",
+        "name": "Momentum Breakout",
+        "type": "Trend Following",
+        "status": "ACTIVE",
+        "winRate": 48.5,
+        "sharpe": 2.1,
+        "trades": 89,
+        "capitalAllocated": 150000,
+        "maxDrawdown": -6.8,
+        "description": "Capitalizes on strong directional trends post-consolidation.",
+        "lastSignal": "SELL TCS @ 4050",
+        "lastSignalTime": "1 hour ago",
+    },
+    {
+        "id": "sentiment",
+        "name": "News Sentiment Analyst",
+        "type": "NLP Driven",
+        "status": "PAUSED",
+        "winRate": 55.2,
+        "sharpe": 1.4,
+        "trades": 34,
+        "capitalAllocated": 100000,
+        "maxDrawdown": -8.5,
+        "description": "Trades based on Perplexity AI aggregate sentiment scoring.",
+        "lastSignal": "BUY RELIANCE @ 2810",
+        "lastSignalTime": "Yesterday",
+    }
+]
+
+
 @app.get("/strategies")
 async def list_strategies():
     """List out the AI trading strategies with metrics."""
-    return [
-        {
-            "id": "mean-rev",
-            "name": "Mean Reversion",
-            "type": "Statistical Arbitrage",
-            "status": "ACTIVE",
-            "winRate": 62.4,
-            "sharpe": 1.85,
-            "trades": 142,
-            "capitalAllocated": 250000,
-            "maxDrawdown": -4.2,
-            "description": "Identifies overbought/oversold extremities in NIFTY 50 constituents.",
-            "lastSignal": "BUY INFY @ 3420",
-            "lastSignalTime": "10 mins ago",
-        },
-        {
-            "id": "momentum",
-            "name": "Momentum Breakout",
-            "type": "Trend Following",
-            "status": "ACTIVE",
-            "winRate": 48.5,
-            "sharpe": 2.1,
-            "trades": 89,
-            "capitalAllocated": 150000,
-            "maxDrawdown": -6.8,
-            "description": "Capitalizes on strong directional trends post-consolidation.",
-            "lastSignal": "SELL TCS @ 4050",
-            "lastSignalTime": "1 hour ago",
-        },
-        {
-            "id": "sentiment",
-            "name": "News Sentiment Analyst",
-            "type": "NLP Driven",
-            "status": "PAUSED",
-            "winRate": 55.2,
-            "sharpe": 1.4,
-            "trades": 34,
-            "capitalAllocated": 100000,
-            "maxDrawdown": -8.5,
-            "description": "Trades based on Perplexity AI aggregate sentiment scoring.",
-            "lastSignal": "BUY RELIANCE @ 2810",
-            "lastSignalTime": "Yesterday",
-        }
-    ]
+    return _strategy_registry
+
+
+class StrategyConfigRequest(BaseModel):
+    """Validated input for strategy configuration changes."""
+    action: str  # "pause" or "resume"
+
+
+@app.post("/strategies/{strategy_id}/config")
+async def configure_strategy(
+    strategy_id: str,
+    body: StrategyConfigRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Pause, resume, or update a strategy's runtime configuration.
+
+    Requires JWT authentication.
+    """
+    action = body.action.lower().strip()
+
+    if action not in ("pause", "resume"):
+        raise HTTPException(status_code=400, detail="action must be 'pause' or 'resume'")
+
+    target = None
+    for strat in _strategy_registry:
+        if strat["id"] == strategy_id:
+            target = strat
+            break
+
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"Strategy '{strategy_id}' not found")
+
+    new_status = "ACTIVE" if action == "resume" else "PAUSED"
+    target["status"] = new_status
+
+    logger.info(
+        "Strategy %s → %s (user=%s, action=%s)",
+        strategy_id, new_status, user.get("sub", "unknown"), action,
+    )
+
+    return {"id": strategy_id, "status": new_status, "action": action}
+
 
 if __name__ == "__main__":
     uvicorn.run("quantioa.services.trading.main:app", host="0.0.0.0", port=8002, reload=True)

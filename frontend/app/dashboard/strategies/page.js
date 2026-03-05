@@ -33,6 +33,7 @@ const STATUS_CONFIG = {
 export default function StrategiesPage() {
   const [filter, setFilter] = useState("all");
   const [strategies, setStrategies] = useState([]);
+  const [pendingAction, setPendingAction] = useState(null); // { id, name, action }
 
   useEffect(() => {
     const fetchStrategies = async () => {
@@ -45,6 +46,21 @@ export default function StrategiesPage() {
     };
     fetchStrategies();
   }, []);
+
+  const handleToggle = async (id, action) => {
+    try {
+      await api.post(`/trading/strategies/${id}/config`, { action });
+      setStrategies((prev) =>
+        prev.map((s) =>
+          s.id === id ? { ...s, status: action === "pause" ? "PAUSED" : "ACTIVE" } : s
+        )
+      );
+    } catch (err) {
+      console.error(`Failed to ${action} strategy:`, err);
+    } finally {
+      setPendingAction(null);
+    }
+  };
 
   const filtered = filter === "all"
     ? strategies
@@ -111,11 +127,11 @@ export default function StrategiesPage() {
                 </div>
                 <div className={styles.stat}>
                   <span className={styles.statLabel}>Sharpe</span>
-                  <span className={styles.statValue}>{strat.sharpeRatio.toFixed(2)}</span>
+                  <span className={styles.statValue}>{(strat.sharpe || strat.sharpeRatio || 0).toFixed(2)}</span>
                 </div>
                 <div className={styles.stat}>
                   <span className={styles.statLabel}>Trades</span>
-                  <span className={styles.statValue}>{strat.totalTrades}</span>
+                  <span className={styles.statValue}>{strat.trades || strat.totalTrades || 0}</span>
                 </div>
                 <div className={styles.stat}>
                   <span className={styles.statLabel}>Max DD</span>
@@ -123,17 +139,83 @@ export default function StrategiesPage() {
                 </div>
               </div>
               <div className={styles.cardFooter}>
-                <span className={styles.holdingPeriod}>
-                  Avg hold: {strat.avgHoldingPeriod}
-                </span>
-                <button className={styles.configBtn}>
-                  <Settings size={14} /> Configure
-                </button>
+                {strat.lastSignal && (
+                  <span className={styles.holdingPeriod}>
+                    {strat.lastSignal} · {strat.lastSignalTime || ""}
+                  </span>
+                )}
+                {strat.status === "ACTIVE" ? (
+                  <button
+                    className={styles.configBtn}
+                    style={{ color: "#f59e0b" }}
+                    onClick={() => setPendingAction({ id: strat.id, name: strat.name, action: "pause" })}
+                  >
+                    <Pause size={14} /> Pause
+                  </button>
+                ) : (
+                  <button
+                    className={styles.configBtn}
+                    style={{ color: "#10b981" }}
+                    onClick={() => handleToggle(strat.id, "resume")}
+                  >
+                    <Play size={14} /> Resume
+                  </button>
+                )}
               </div>
             </motion.div>
           );
         })}
       </div>
+
+      {/* Confirmation Modal */}
+      {pendingAction && (
+        <div
+          style={{
+            position: "fixed", inset: 0,
+            background: "rgba(0,0,0,0.6)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            zIndex: 1000,
+          }}
+          onClick={() => setPendingAction(null)}
+        >
+          <div
+            style={{
+              background: "#1a1a2e", border: "1px solid rgba(255,255,255,0.1)",
+              borderRadius: "12px", padding: "24px 28px", maxWidth: "420px",
+              color: "#FFF0F5",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: "0 0 12px" }}>Pause Strategy?</h3>
+            <p style={{ margin: "0 0 20px", opacity: 0.7, fontSize: "14px" }}>
+              Are you sure you want to pause <strong>{pendingAction.name}</strong>?
+              Open positions will <strong>NOT</strong> be auto-closed.
+            </p>
+            <div style={{ display: "flex", gap: "12px", justifyContent: "flex-end" }}>
+              <button
+                onClick={() => setPendingAction(null)}
+                style={{
+                  padding: "8px 16px", borderRadius: "8px",
+                  background: "transparent", border: "1px solid rgba(255,255,255,0.2)",
+                  color: "#FFF0F5", cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleToggle(pendingAction.id, pendingAction.action)}
+                style={{
+                  padding: "8px 16px", borderRadius: "8px",
+                  background: "#f59e0b", border: "none",
+                  color: "#000", fontWeight: 600, cursor: "pointer",
+                }}
+              >
+                Confirm Pause
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 }

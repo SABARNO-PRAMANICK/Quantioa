@@ -10,17 +10,22 @@ Handles:
 - Health checks
 """
 
-from __future__ import annotations
-
+import asyncio
+import json
 import os
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
+from typing import Any
 
 import httpx
-from fastapi import FastAPI, Request
+import jwt
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+
+from quantioa.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -28,17 +33,113 @@ logger = logging.getLogger(__name__)
 
 _http_client: httpx.AsyncClient | None = None
 
+# ─── WebSocket state ──────────────────────────────────────────────────────────
+
+_ws_clients: set[WebSocket] = set()
+_ws_lock = asyncio.Lock()  # Protects _ws_clients from concurrent mutation
+_latest_prices: dict[str, float] = {}  # symbol → latest price
+_broadcast_task: asyncio.Task | None = None
+_kafka_task: asyncio.Task | None = None
+
+# Maximum connected WebSocket clients (prevent memory exhaustion)
+_MAX_WS_CLIENTS = 500
+
+
+async def _kafka_consumer_loop():
+    """Background task: consume Kafka ticks into the latest-prices buffer.
+
+    Reconnects with exponential backoff if Kafka is unreachable.
+    """
+    backoff = 1.0  # seconds, doubles on each failure (max 60s)
+
+    while True:
+        try:
+            from aiokafka import AIOKafkaConsumer
+            consumer = AIOKafkaConsumer(
+                "market.ticks",
+                bootstrap_servers=settings.kafka_bootstrap_servers.split(","),
+                value_deserializer=lambda m: json.loads(m.decode()),
+                auto_offset_reset="latest",
+                group_id="gateway-ws-broadcast",
+            )
+            await consumer.start()
+            logger.info("Gateway Kafka consumer started for WS broadcast")
+            backoff = 1.0  # reset on success
+            try:
+                async for msg in consumer:
+                    data = msg.value
+                    symbol = data.get("symbol", "")
+                    ltp = data.get("ltp") or data.get("close", 0)
+                    if symbol and ltp:
+                        _latest_prices[symbol] = float(ltp)
+            finally:
+                await consumer.stop()
+        except asyncio.CancelledError:
+            logger.info("Gateway Kafka consumer cancelled")
+            return
+        except ImportError:
+            logger.warning("aiokafka not installed — WS will send empty snapshots")
+            return
+        except Exception as e:
+            logger.warning(
+                "Gateway Kafka consumer failed (retrying in %.0fs): %s", backoff, e
+            )
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 60.0)
+
+
+async def _broadcast_loop():
+    """Broadcast enriched snapshots to all connected WebSocket clients every 500ms.
+
+    Uses a lock to safely snapshot the client set before iterating,
+    preventing RuntimeError from set mutation during iteration.
+    """
+    while True:
+        try:
+            await asyncio.sleep(0.5)
+
+            async with _ws_lock:
+                if not _ws_clients:
+                    continue
+                clients = list(_ws_clients)  # snapshot under lock
+
+            snapshot = {
+                "type": "dashboard_update",
+                "timestamp": time.time(),
+                "prices": dict(_latest_prices),
+                "activeSymbols": len(_latest_prices),
+            }
+            payload = json.dumps(snapshot)
+
+            disconnected = []
+            for ws in clients:
+                try:
+                    await ws.send_text(payload)
+                except Exception:
+                    disconnected.append(ws)
+
+            if disconnected:
+                async with _ws_lock:
+                    for ws in disconnected:
+                        _ws_clients.discard(ws)
+
+        except asyncio.CancelledError:
+            logger.info("Gateway broadcast loop cancelled")
+            return
+        except Exception as e:
+            logger.error("Broadcast loop error (continuing): %s", e, exc_info=True)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage the httpx client lifecycle — create on startup, close on shutdown."""
-    global _http_client
+    global _http_client, _broadcast_task, _kafka_task
     _http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(
-            connect=5.0,     # 5s to establish connection
-            read=30.0,       # 30s to read response
-            write=10.0,      # 10s to write request
-            pool=5.0,        # 5s waiting for a connection from the pool
+            connect=5.0,
+            read=30.0,
+            write=10.0,
+            pool=5.0,
         ),
         limits=httpx.Limits(
             max_connections=100,
@@ -48,7 +149,19 @@ async def lifespan(app: FastAPI):
         follow_redirects=False,
     )
     logger.info("Gateway httpx client initialized (pool=100, keepalive=20)")
+
+    # Start WebSocket broadcast infrastructure
+    _broadcast_task = asyncio.create_task(_broadcast_loop())
+    _kafka_task = asyncio.create_task(_kafka_consumer_loop())
+    logger.info("Gateway WebSocket broadcast & Kafka consumer tasks started")
+
     yield
+
+    # Cleanup
+    if _broadcast_task:
+        _broadcast_task.cancel()
+    if _kafka_task:
+        _kafka_task.cancel()
     await _http_client.aclose()
     _http_client = None
     logger.info("Gateway httpx client closed")
@@ -162,6 +275,61 @@ async def toggle_kill_switch(request: Request):
         )
 
     return _kill_switch.status()
+
+
+# ─── WebSocket Dashboard Endpoint ──────────────────────────────────────────────
+
+
+@app.websocket("/ws/dashboard")
+async def ws_dashboard(websocket: WebSocket):
+    """Real-time dashboard feed.
+
+    Authenticates via ?token=<JWT> query param, then pushes
+    enriched market snapshots every 500ms from the internal
+    Kafka consumer buffer.
+    """
+    token = websocket.query_params.get("token", "")
+    if not token:
+        await websocket.close(code=4001, reason="Missing token")
+        return
+
+    try:
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+        user_id = payload.get("sub", "unknown")
+    except (jwt.PyJWTError, Exception) as e:
+        logger.warning("WebSocket auth failed: %s", e)
+        await websocket.close(code=4003, reason="Invalid token")
+        return
+
+    # Enforce client cap to protect server memory
+    async with _ws_lock:
+        if len(_ws_clients) >= _MAX_WS_CLIENTS:
+            await websocket.close(code=4029, reason="Too many connections")
+            logger.warning("WebSocket rejected: client cap reached (%d)", _MAX_WS_CLIENTS)
+            return
+
+    await websocket.accept()
+
+    async with _ws_lock:
+        _ws_clients.add(websocket)
+    logger.info("WebSocket client connected: user=%s (total=%d)", user_id, len(_ws_clients))
+
+    try:
+        # Keep the connection alive — client can also send messages
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.debug("WebSocket receive error for user=%s: %s", user_id, e)
+    finally:
+        async with _ws_lock:
+            _ws_clients.discard(websocket)
+        logger.info("WebSocket client disconnected: user=%s (total=%d)", user_id, len(_ws_clients))
 
 
 # ─── Gateway Proxy ─────────────────────────────────────────────────────────────
