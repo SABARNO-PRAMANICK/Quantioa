@@ -127,6 +127,11 @@ class BrokerAccount(Base):
     broker_type: Mapped[str] = mapped_column(String(32), nullable=False)  # UPSTOX, ZERODHA
     broker_user_id: Mapped[str] = mapped_column(String(64), default="")
 
+    # User-provided API credentials
+    api_key: Mapped[str | None] = mapped_column(String(256), default="")
+    api_secret: Mapped[str | None] = mapped_column(Text, default="")
+    redirect_uri: Mapped[str | None] = mapped_column(String(256), default="")
+
     # Tokens (encrypted at rest in production via Phase 3)
     access_token: Mapped[str] = mapped_column(Text, default="")
     refresh_token: Mapped[str] = mapped_column(Text, default="")

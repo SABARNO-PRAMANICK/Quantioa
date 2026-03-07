@@ -27,20 +27,8 @@ export function BrokerStatusBadge() {
 
   if (!status) return null;
 
-  const handleReconnect = async (broker) => {
-    try {
-      const returnTo = encodeURIComponent(pathname);
-      const res = await api.get(`/auth/oauth/${broker}/authorize?return_to=${returnTo}`);
-      if (res && res.authorization_url) {
-        window.location.assign(res.authorization_url);
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const renderPill = (brokerName, brokerData) => {
-    if (!brokerData) return null;
+  const checkBrokerStatus = (brokerData) => {
+    if (!brokerData) return { isConnected: false, isWarning: false, isExpired: false };
 
     const isConnected = brokerData.connected;
     const isExpired = brokerData.expired;
@@ -54,71 +42,75 @@ export function BrokerStatusBadge() {
       }
     }
 
-    const titleCaseName = brokerName.charAt(0).toUpperCase() + brokerName.slice(1);
-
-    if (!isConnected || isExpired) {
-      // 🔴 RED STATE
-      return (
-        <button 
-          key={brokerName}
-          style={{
-            display: 'flex', alignItems: 'center', gap: '6px',
-            background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444',
-            border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '16px',
-            padding: '4px 10px', fontSize: '12px', fontWeight: 600,
-            cursor: 'pointer'
-          }}
-          onClick={() => handleReconnect(brokerName)}
-          title={`Click to reconnect ${titleCaseName}`}
-        >
-          <AlertCircle size={14} /> 
-          {isExpired ? `${titleCaseName} Expired` : `${titleCaseName} Disconnected`}
-        </button>
-      );
-    }
-
-    if (isWarning) {
-      // 🟡 YELLOW STATE
-      return (
-        <button 
-          key={brokerName}
-          style={{
-            display: 'flex', alignItems: 'center', gap: '6px',
-            background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b',
-            border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '16px',
-            padding: '4px 10px', fontSize: '12px', fontWeight: 600,
-            cursor: 'pointer'
-          }}
-          onClick={() => handleReconnect(brokerName)}
-          title={`Token expires soon. Click to renew ${titleCaseName}`}
-        >
-          <AlertTriangle size={14} /> 
-          {titleCaseName} 
-        </button>
-      );
-    }
-
-    // 🟢 GREEN STATE
-    return (
-      <div 
-        key={brokerName}
-        style={{
-          display: 'flex', alignItems: 'center', gap: '6px',
-          background: 'rgba(16, 185, 129, 0.1)', color: '#10b981',
-          border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: '16px',
-          padding: '4px 10px', fontSize: '12px', fontWeight: 600,
-        }}
-      >
-        <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#10b981' }} />
-        {titleCaseName} 
-      </div>
-    );
+    return { isConnected, isExpired, isWarning };
   };
 
+  const getConsolidatedStatus = () => {
+    const upstoxStatus = checkBrokerStatus(status.upstox);
+    const zerodhaStatus = checkBrokerStatus(status.zerodha);
+
+    const anyWarning = upstoxStatus.isWarning || zerodhaStatus.isWarning;
+    const anyConnected = (upstoxStatus.isConnected && !upstoxStatus.isExpired) || 
+                         (zerodhaStatus.isConnected && !zerodhaStatus.isExpired);
+
+    if (anyWarning) {
+      return "WARNING";
+    } else if (anyConnected) {
+      return "CONNECTED";
+    } else {
+      return "DISCONNECTED";
+    }
+  };
+
+  const consolidatedState = getConsolidatedStatus();
+
+  if (consolidatedState === "DISCONNECTED") {
+    return (
+      <div 
+        style={{
+          display: 'flex', alignItems: 'center', gap: '6px',
+          background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444',
+          border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '16px',
+          padding: '4px 10px', fontSize: '12px', fontWeight: 600,
+        }}
+        title="No active brokers connected"
+      >
+        <AlertCircle size={14} /> 
+        Broker Disconnected
+      </div>
+    );
+  }
+
+  if (consolidatedState === "WARNING") {
+    return (
+      <div 
+        style={{
+          display: 'flex', alignItems: 'center', gap: '6px',
+          background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b',
+          border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '16px',
+          padding: '4px 10px', fontSize: '12px', fontWeight: 600,
+        }}
+        title="One or more broker tokens expire soon"
+      >
+        <AlertTriangle size={14} /> 
+        Broker Connection Expiring
+      </div>
+    );
+  }
+
+  // CONNECTED STATE
   return (
-    <div style={{ display: 'flex', gap: '8px' }}>
-      {renderPill("upstox", status.upstox)}
-      {renderPill("zerodha", status.zerodha)}
+    <div 
+      style={{
+        display: 'flex', alignItems: 'center', gap: '6px',
+        background: 'rgba(16, 185, 129, 0.1)', color: '#10b981',
+        border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: '16px',
+        padding: '4px 10px', fontSize: '12px', fontWeight: 600,
+      }}
+      title="Broker connected and healthy"
+    >
+      <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#10b981' }} />
+      Broker Connected
     </div>
   );
 }

@@ -195,7 +195,7 @@ app.add_middleware(
 # In local dev, override with environment variables.
 
 SERVICE_URLS: dict[str, str] = {
-    "auth": os.getenv("AUTH_SERVICE_URL", "http://localhost:8001"),
+    "auth": os.getenv("AUTH_SERVICE_URL", "http://auth-service:8000"),
     "trading": os.getenv("TRADING_SERVICE_URL", "http://trading-engine:8000"),
     "data": os.getenv("DATA_SERVICE_URL", "http://data-service:8000"),
     "risk": os.getenv("RISK_SERVICE_URL", "http://risk-service:8000"),

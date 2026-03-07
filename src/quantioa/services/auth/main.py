@@ -158,6 +158,12 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class BrokerCredentialsRequest(BaseModel):
+    api_key: str
+    api_secret: str
+    redirect_uri: str
+
+
 class UserResponse(BaseModel):
     id: str
     email: str
@@ -418,9 +424,38 @@ async def get_me(user: dict = Depends(get_current_user)):
 # ── Upstox OAuth2 ────────────────────────────────────────────────────────────
 
 
+@app.post("/broker/{broker_type}/credentials")
+async def save_broker_credentials(
+    broker_type: str,
+    req: BrokerCredentialsRequest,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save user-supplied broker API credentials."""
+    broker_upper = broker_type.upper()
+    if broker_upper not in ("UPSTOX", "ZERODHA"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown broker type: {broker_type}",
+        )
+    
+    await BrokerAccountRepo.upsert(
+        db,
+        user_id=uuid.UUID(user["sub"]),
+        broker_type=broker_upper,
+        api_key=req.api_key,
+        api_secret=req.api_secret,
+        redirect_uri=req.redirect_uri,
+    )
+    await db.commit()
+    logger.info("Credentials saved for user=%s broker=%s", user["sub"], broker_upper)
+    return {"status": "success"}
+
+
 @app.get("/oauth/upstox/authorize")
 async def upstox_authorize(
     user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
     return_to: str = Query("/dashboard/settings"),
 ):
     """Generate Upstox OAuth2 authorization URL.
@@ -432,7 +467,20 @@ async def upstox_authorize(
     import base64
     import json
 
-    auth = UpstoxOAuth2()
+    user_id = uuid.UUID(user["sub"])
+    acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_id, "UPSTOX")
+    
+    if not acct or not acct.api_key or not acct.redirect_uri:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Upstox API credentials not configured. Please save credentials first.",
+        )
+
+    auth = UpstoxOAuth2(
+        client_id=acct.api_key,
+        client_secret=acct.api_secret,
+        redirect_uri=acct.redirect_uri
+    )
     state_dict = {"sub": user["sub"], "return_to": return_to}
     state_b64 = base64.urlsafe_b64encode(json.dumps(state_dict).encode("utf-8")).decode("utf-8")
     
@@ -446,6 +494,7 @@ async def upstox_authorize(
 async def upstox_callback(
     code: str = Query(..., description="Authorization code from Upstox"),
     state: str = Query("", description="User ID passed as state parameter"),
+    db: AsyncSession = Depends(get_db),
 ):
     """Handle Upstox OAuth2 callback.
 
@@ -472,7 +521,28 @@ async def upstox_callback(
             # Fallback to plain user ID for backwards compatibility
             state_data["sub"] = state
             
-    auth = UpstoxOAuth2()
+    # Fetch credentials from DB to initialize Auth
+    try:
+        user_uuid = uuid.UUID(state_data["sub"]) if state_data["sub"] != "default" else None
+    except ValueError:
+        user_uuid = None
+
+    client_id = None
+    client_secret = None
+    redirect_uri = None
+
+    if user_uuid:
+        acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_uuid, "UPSTOX")
+        if acct:
+            client_id = acct.api_key
+            client_secret = acct.api_secret
+            redirect_uri = acct.redirect_uri
+
+    auth = UpstoxOAuth2(
+        client_id=client_id,
+        client_secret=client_secret,
+        redirect_uri=redirect_uri
+    )
     try:
         token_pair = await auth.exchange_code(code)
 
@@ -492,9 +562,12 @@ async def upstox_callback(
                     expires_dt = datetime.fromtimestamp(token_pair.expires_at, tz=timezone.utc)
                 await BrokerAccountRepo.upsert(
                     db,
-                    user_id=user_id,
+                    user_id=uuid.UUID(user_id),
                     broker_type="UPSTOX",
                     broker_user_id=token_pair.user_id or "",
+                    api_key=client_id or "",
+                    api_secret=client_secret or "",
+                    redirect_uri=redirect_uri or "",
                     access_token=token_pair.access_token,
                     refresh_token=token_pair.refresh_token or "",
                     token_expires_at=expires_dt,
@@ -533,6 +606,7 @@ async def upstox_callback(
 @app.get("/oauth/zerodha/authorize")
 async def zerodha_authorize(
     user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
     return_to: str = Query("/dashboard/settings"),
 ):
     """Generate Zerodha login URL."""
@@ -540,7 +614,19 @@ async def zerodha_authorize(
     import base64
     import json
 
-    auth = ZerodhaOAuth2()
+    user_id = uuid.UUID(user["sub"])
+    acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_id, "ZERODHA")
+
+    if not acct or not acct.api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Zerodha API credentials not configured. Please save credentials first.",
+        )
+
+    auth = ZerodhaOAuth2(
+        api_key=acct.api_key,
+        api_secret=acct.api_secret
+    )
     url = auth.get_authorization_url()
     
     state_dict = {"sub": user["sub"], "return_to": return_to}
@@ -553,6 +639,7 @@ async def zerodha_authorize(
 async def zerodha_callback(
     request_token: str = Query(..., description="Request token from Zerodha callback"),
     state: str = Query("", description="User ID"),
+    db: AsyncSession = Depends(get_db),
 ):
     """Handle Zerodha OAuth2 callback.
 
@@ -576,7 +663,25 @@ async def zerodha_callback(
         except Exception:
             state_data["sub"] = state
 
-    auth = ZerodhaOAuth2()
+    # Fetch credentials from DB to initialize Auth
+    try:
+        user_uuid = uuid.UUID(state_data["sub"]) if state_data["sub"] != "default" else None
+    except ValueError:
+        user_uuid = None
+
+    api_key = None
+    api_secret = None
+
+    if user_uuid:
+        acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_uuid, "ZERODHA")
+        if acct:
+            api_key = acct.api_key
+            api_secret = acct.api_secret
+
+    auth = ZerodhaOAuth2(
+        api_key=api_key,
+        api_secret=api_secret
+    )
     try:
         token_pair = await auth.exchange_token(request_token)
 
@@ -595,9 +700,11 @@ async def zerodha_callback(
                     expires_dt = datetime.fromtimestamp(token_pair.expires_at, tz=timezone.utc)
                 await BrokerAccountRepo.upsert(
                     db,
-                    user_id=user_id,
+                    user_id=uuid.UUID(user_id),
                     broker_type="ZERODHA",
                     broker_user_id=token_pair.user_id or "",
+                    api_key=api_key or "",
+                    api_secret=api_secret or "",
                     access_token=token_pair.access_token,
                     refresh_token=token_pair.refresh_token or "",
                     token_expires_at=expires_dt,
@@ -660,7 +767,7 @@ async def broker_token_status(
                 except Exception:
                     is_expired = None
             result[key] = {
-                "connected": acct.is_active,
+                "connected": acct.is_active and bool(acct.access_token),
                 "broker_user_id": acct.broker_user_id or "",
                 "exchanges": acct.exchanges or [],
                 "connected_at": acct.connected_at.isoformat() if acct.connected_at else None,

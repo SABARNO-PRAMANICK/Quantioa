@@ -127,6 +127,9 @@ class BrokerAccountRepo:
         user_id: uuid.UUID,
         broker_type: str,
         broker_user_id: str = "",
+        api_key: str = "",
+        api_secret: str = "",
+        redirect_uri: str = "",
         access_token: str = "",
         refresh_token: str = "",
         token_expires_at: datetime | None = None,
@@ -143,6 +146,9 @@ class BrokerAccountRepo:
 
         if account:
             account.broker_user_id = broker_user_id
+            if api_key: account.api_key = api_key
+            if api_secret: account.api_secret = api_secret
+            if redirect_uri: account.redirect_uri = redirect_uri
             account.access_token = access_token
             account.refresh_token = refresh_token
             account.token_expires_at = token_expires_at
@@ -153,6 +159,9 @@ class BrokerAccountRepo:
                 user_id=user_id,
                 broker_type=broker_type,
                 broker_user_id=broker_user_id,
+                api_key=api_key,
+                api_secret=api_secret,
+                redirect_uri=redirect_uri,
                 access_token=access_token,
                 refresh_token=refresh_token,
                 token_expires_at=token_expires_at,
