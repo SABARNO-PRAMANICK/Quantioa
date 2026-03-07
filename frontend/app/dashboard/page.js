@@ -14,6 +14,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { api } from "../lib/api";
 import { useWebSocket } from "../lib/useWebSocket";
 import { useAuth } from "../context/AuthContext";
+import { PreMarketNudge } from "../components/dashboard/PreMarketNudge";
 
 // ── Animated Counter Hook ────────────────────────────────────────────────────
 
@@ -258,6 +259,9 @@ export default function Dashboard() {
           </div>
         </div>
       </motion.div>
+
+      {/* ── Pre-Market Nudge ────────────────────────────────────────────── */}
+      <PreMarketNudge />
 
       {/* ── Kill Switch ─────────────────────────────────────────────────── */}
       <motion.div

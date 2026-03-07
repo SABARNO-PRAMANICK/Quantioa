@@ -24,6 +24,7 @@ import bcrypt
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -420,6 +421,7 @@ async def get_me(user: dict = Depends(get_current_user)):
 @app.get("/oauth/upstox/authorize")
 async def upstox_authorize(
     user: dict = Depends(get_current_user),
+    return_to: str = Query("/dashboard/settings"),
 ):
     """Generate Upstox OAuth2 authorization URL.
 
@@ -427,12 +429,17 @@ async def upstox_authorize(
     the broker tokens with their account.
     """
     from quantioa.broker.upstox_auth import UpstoxOAuth2
+    import base64
+    import json
 
     auth = UpstoxOAuth2()
+    state_dict = {"sub": user["sub"], "return_to": return_to}
+    state_b64 = base64.urlsafe_b64encode(json.dumps(state_dict).encode("utf-8")).decode("utf-8")
+    
     # Use user_id as state for CSRF protection + user association
-    url = auth.get_authorization_url(state=user["sub"])
+    url = auth.get_authorization_url(state=state_b64)
 
-    return {"authorization_url": url, "state": user["sub"]}
+    return {"authorization_url": url, "state": state_b64}
 
 
 @app.get("/oauth/upstox/callback")
@@ -446,13 +453,31 @@ async def upstox_callback(
     via TokenStore (Redis + file backup).
     """
     from quantioa.broker.upstox_auth import UpstoxOAuth2, UpstoxAuthError
+    import base64
+    import json
 
+    # Decode state
+    state_data = {"sub": "default", "return_to": "/dashboard/settings"}
+    if state:
+        try:
+            # Try JSON + base64 first
+            # Add padding if missing
+            padded_state = state + '=' * (-len(state) % 4)
+            decoded_bytes = base64.urlsafe_b64decode(padded_state.encode("utf-8"))
+            parsed = json.loads(decoded_bytes.decode("utf-8"))
+            if isinstance(parsed, dict):
+                state_data["sub"] = parsed.get("sub", state_data["sub"])
+                state_data["return_to"] = parsed.get("return_to", state_data["return_to"])
+        except Exception:
+            # Fallback to plain user ID for backwards compatibility
+            state_data["sub"] = state
+            
     auth = UpstoxOAuth2()
     try:
         token_pair = await auth.exchange_code(code)
 
-        # Use the state (user_id) or fall back to the Upstox user_id
-        user_id = state or token_pair.user_id or "default"
+        # Use the sub or fall back to the Upstox user_id
+        user_id = state_data["sub"] if state_data["sub"] != "default" else (token_pair.user_id or "default")
 
         store = _get_token_store()
         store.save(user_id, "UPSTOX", token_pair)
@@ -487,14 +512,10 @@ async def upstox_callback(
             token_pair.exchanges,
         )
 
-        return {
-            "status": "success",
-            "broker": "UPSTOX",
-            "user_id": user_id,
-            "upstox_user_id": token_pair.user_id,
-            "exchanges": token_pair.exchanges,
-            "token_stored": True,
-        }
+        return RedirectResponse(
+            url=f"http://localhost:3000{state_data['return_to']}?broker=upstox&status=success",
+            status_code=307
+        )
 
     except UpstoxAuthError as e:
         logger.error("Upstox OAuth failed: %s", e)
@@ -512,14 +533,20 @@ async def upstox_callback(
 @app.get("/oauth/zerodha/authorize")
 async def zerodha_authorize(
     user: dict = Depends(get_current_user),
+    return_to: str = Query("/dashboard/settings"),
 ):
     """Generate Zerodha login URL."""
     from quantioa.broker.zerodha_auth import ZerodhaOAuth2
+    import base64
+    import json
 
     auth = ZerodhaOAuth2()
     url = auth.get_authorization_url()
+    
+    state_dict = {"sub": user["sub"], "return_to": return_to}
+    state_b64 = base64.urlsafe_b64encode(json.dumps(state_dict).encode("utf-8")).decode("utf-8")
 
-    return {"authorization_url": url, "user_id": user["sub"]}
+    return {"authorization_url": url, "state": state_b64}
 
 
 @app.get("/oauth/zerodha/callback")
@@ -533,12 +560,27 @@ async def zerodha_callback(
     SHA-256 checksum authentication.
     """
     from quantioa.broker.zerodha_auth import ZerodhaAuthError, ZerodhaOAuth2
+    import base64
+    import json
+
+    # Decode state
+    state_data = {"sub": "default", "return_to": "/dashboard/settings"}
+    if state:
+        try:
+            padded_state = state + '=' * (-len(state) % 4)
+            decoded_bytes = base64.urlsafe_b64decode(padded_state.encode("utf-8"))
+            parsed = json.loads(decoded_bytes.decode("utf-8"))
+            if isinstance(parsed, dict):
+                state_data["sub"] = parsed.get("sub", state_data["sub"])
+                state_data["return_to"] = parsed.get("return_to", state_data["return_to"])
+        except Exception:
+            state_data["sub"] = state
 
     auth = ZerodhaOAuth2()
     try:
         token_pair = await auth.exchange_token(request_token)
 
-        user_id = state or token_pair.user_id or "default"
+        user_id = state_data["sub"] if state_data["sub"] != "default" else (token_pair.user_id or "default")
 
         store = _get_token_store()
         store.save(user_id, "ZERODHA", token_pair)
@@ -572,14 +614,10 @@ async def zerodha_callback(
             token_pair.user_id,
         )
 
-        return {
-            "status": "success",
-            "broker": "ZERODHA",
-            "user_id": user_id,
-            "zerodha_user_id": token_pair.user_id,
-            "exchanges": token_pair.exchanges,
-            "token_stored": True,
-        }
+        return RedirectResponse(
+            url=f"http://localhost:3000{state_data['return_to']}?broker=zerodha&status=success",
+            status_code=307
+        )
 
     except ZerodhaAuthError as e:
         logger.error("Zerodha OAuth failed: %s", e)
@@ -627,6 +665,7 @@ async def broker_token_status(
                 "exchanges": acct.exchanges or [],
                 "connected_at": acct.connected_at.isoformat() if acct.connected_at else None,
                 "expired": is_expired,
+                "expires_at": acct.token_expires_at.isoformat() if acct.token_expires_at else None
             }
 
     return result

@@ -8,6 +8,8 @@ import os
 from contextlib import asynccontextmanager
 import time
 
+import uuid
+from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 import uvicorn
@@ -15,6 +17,8 @@ from aiokafka import AIOKafkaConsumer
 import httpx
 
 from quantioa.api.security import get_current_user
+from quantioa.db.engine import get_db
+from quantioa.db.crud import AuditTrailRepo
 
 from quantioa.config import settings
 from quantioa.engine.strategy import AITradingStrategy
@@ -261,6 +265,8 @@ async def list_strategies():
 class StrategyConfigRequest(BaseModel):
     """Validated input for strategy configuration changes."""
     action: str  # "pause" or "resume"
+    max_position_size: float | None = None
+    stop_loss_pct: float | None = None
 
 
 @app.post("/strategies/{strategy_id}/config")
@@ -268,6 +274,7 @@ async def configure_strategy(
     strategy_id: str,
     body: StrategyConfigRequest,
     user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Pause, resume, or update a strategy's runtime configuration.
 
@@ -290,10 +297,36 @@ async def configure_strategy(
     new_status = "ACTIVE" if action == "resume" else "PAUSED"
     target["status"] = new_status
 
+    if body.max_position_size is not None:
+        target["capitalAllocated"] = body.max_position_size
+    if body.stop_loss_pct is not None:
+        target["maxDrawdown"] = body.stop_loss_pct
+
     logger.info(
         "Strategy %s → %s (user=%s, action=%s)",
         strategy_id, new_status, user.get("sub", "unknown"), action,
     )
+
+    try:
+        user_uuid = uuid.UUID(user.get("sub"))
+        await AuditTrailRepo.log_action(
+            db,
+            user_id=user_uuid,
+            action="STRATEGY_CONFIG_UPDATE",
+            resource_type="STRATEGY",
+            resource_id=strategy_id,
+            details={
+                "action": action,
+                "new_status": new_status,
+                "strategy_name": target["name"],
+                "max_position_size": body.max_position_size,
+                "stop_loss_pct": body.stop_loss_pct
+            },
+            ip_address="api_request"
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("Failed to log SEBI audit trail: %s", e)
 
     return {"id": strategy_id, "status": new_status, "action": action}
 

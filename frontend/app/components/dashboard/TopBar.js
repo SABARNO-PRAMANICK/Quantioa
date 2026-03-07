@@ -1,8 +1,11 @@
 "use client";
 
-import { Bell, Search, User } from "lucide-react";
+import { Bell, Search, User, CheckCircle } from "lucide-react";
 import styles from "../../dashboard/layout.module.css";
 import { useAuth } from "../../context/AuthContext";
+import { BrokerStatusBadge } from "./BrokerStatusBadge";
+import { useRouter, useSearchParams, usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 
 /**
  * Role → Human-readable label mapping.
@@ -31,6 +34,20 @@ function getInitials(fullName) {
 
 export function TopBar() {
   const { user } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const [successToast, setSuccessToast] = useState(null);
+
+  useEffect(() => {
+    if (searchParams.get("status") === "success") {
+      const broker = searchParams.get("broker");
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSuccessToast(`Successfully connected to ${broker}`);
+      setTimeout(() => setSuccessToast(null), 3000);
+      router.replace(pathname);
+    }
+  }, [searchParams, pathname, router]);
 
   const displayName = user?.full_name || user?.email?.split("@")[0] || "Trader";
   const roleLabel = ROLE_LABELS[user?.role] || user?.role || "Trader";
@@ -48,6 +65,12 @@ export function TopBar() {
       </div>
 
       <div className={styles.actions}>
+        {successToast && (
+          <div style={{ color: '#10b981', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13px', marginRight: '10px' }}>
+            <CheckCircle size={14} /> {successToast}
+          </div>
+        )}
+        <BrokerStatusBadge />
         <div className={styles.marketStatus}>
           <span className={styles.statusDot}></span>
           <span className={styles.statusText}>NSE Open</span>

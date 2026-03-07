@@ -27,6 +27,7 @@ export function useWebSocket(endpoint, options = {}) {
   const [error, setError] = useState(null);
   const wsRef = useRef(null);
   const reconnectTimeoutRef = useRef(null);
+  const reconnectAttemptsRef = useRef(0);
   const onMessageRef = useRef(onMessage);
 
   // Keep the callback ref up to date to avoid stale closures
@@ -52,6 +53,7 @@ export function useWebSocket(endpoint, options = {}) {
         ws.onopen = () => {
           setIsConnected(true);
           setError(null);
+          reconnectAttemptsRef.current = 0;
           console.log(`[WebSocket] Connected to ${endpoint}`);
           if (reconnectTimeoutRef.current) {
             clearTimeout(reconnectTimeoutRef.current);
@@ -76,10 +78,14 @@ export function useWebSocket(endpoint, options = {}) {
           console.log(`[WebSocket] Disconnected from ${endpoint}. Code: ${event.code}`);
           
           if (event.code !== 1000 && shouldConnect) {
+            const attempt = reconnectAttemptsRef.current || 0;
+            const delay = Math.min(1000 * Math.pow(2, attempt), 30000); // Max 30s
+            reconnectAttemptsRef.current = attempt + 1;
+
             reconnectTimeoutRef.current = setTimeout(() => {
-              console.log(`[WebSocket] Attempting to reconnect to ${endpoint}...`);
+              console.log(`[WebSocket] Attempting to reconnect to ${endpoint} (Attempt ${attempt + 1})...`);
               connect();
-            }, 3000);
+            }, delay);
           }
         };
 

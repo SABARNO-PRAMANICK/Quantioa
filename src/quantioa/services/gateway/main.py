@@ -96,7 +96,7 @@ async def _broadcast_loop():
     """
     while True:
         try:
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.25)
 
             async with _ws_lock:
                 if not _ws_clients:
