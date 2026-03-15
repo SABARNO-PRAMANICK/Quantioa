@@ -191,6 +191,13 @@ class PaperTradingAdapter(BrokerAdapter):
     async def get_account_balance(self) -> float:
         return self._cash
 
+    async def get_equity(self) -> float:
+        unrealized = sum(
+            p.unrealized_pnl(self._prices.get(p.symbol, p.entry_price))
+            for p in self._positions.values()
+        )
+        return self._cash + unrealized
+
     async def get_positions(self) -> list[Position]:
         result = []
         for idx, pos in enumerate(self._positions.values()):

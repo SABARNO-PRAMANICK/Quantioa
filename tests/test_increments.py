@@ -64,6 +64,12 @@ class TestVolatilityRegimeDetector:
         high = detector.detect(atr=200, close_price=2200)
         assert high.position_size_multiplier < normal.position_size_multiplier
 
+    def test_regime_result_exposes_transition_metadata(self):
+        detector = VolatilityRegimeDetector()
+        result = detector.detect(atr=100, close_price=2200)
+        assert isinstance(result.is_transitioning, bool)
+        assert 0.0 <= result.regime_stability <= 1.0
+
 
 class TestKellyCriterionSizer:
     def _make_trade(self, pnl: float) -> TradeResult:

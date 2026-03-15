@@ -1,0 +1,13 @@
+{
+  "source_directories": [
+    "src",
+    "tests"
+  ],
+  "search_path": [
+    "src"
+  ],
+  "python_version": "3.13",
+  "site_roots": [
+    ".venv/lib/python3.13/site-packages"
+  ]
+}

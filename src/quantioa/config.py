@@ -105,6 +105,39 @@ class Settings(BaseSettings):
     min_cash_reserve_pct: float = 0.15
     correlation_threshold: float = 0.7
 
+    # --- Phase 8: Swarm Architecture ---
+    swarm_worker_count: int = 5
+    swarm_heartbeat_interval_seconds: int = 120
+    swarm_heartbeat_top_n: int = 5
+    swarm_market_open_time: str = "09:15"
+    swarm_market_close_time: str = "15:30"
+
+    # --- Dynamic Volatility Caps ---
+    vol_cap_low_atr_max_trades: int = 10
+    vol_cap_high_atr_max_trades: int = 50
+    vol_cap_atr_threshold_pct: float = 3.0
+
+    # --- Mem0 ---
+    mem0_api_key: str = ""
+    mem0_expiry_days_default: int = 14
+
+    # --- Swarm LLM Models ---
+    worker_model: str = "google/gemini-3.1-flash-lite-preview"
+    pm_model: str = "google/gemini-3.1-flash-lite-preview"
+
+    # --- Anomaly Detector ---
+    anomaly_composite_trigger: float = 0.60
+    anomaly_cooldown_seconds: int = 30
+
+    # --- VPIN ---
+    vpin_bucket_count: int = 50
+    vpin_lookback_buckets: int = 20
+    vpin_toxicity_threshold: float = 0.7
+
+    # --- Circuit Breaker ---
+    circuit_breaker_fail_max: int = 5
+    circuit_breaker_timeout_seconds: int = 30
+
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
 
 

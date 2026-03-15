@@ -23,6 +23,8 @@ class RegimeResult:
     position_size_multiplier: float
     stop_loss_multiplier: float
     recommended_strategy: str
+    is_transitioning: bool
+    regime_stability: float
 
 
 # ─── Regime configuration table ────────────────────────────────────────────────
@@ -110,6 +112,8 @@ class VolatilityRegimeDetector:
             position_size_multiplier=config["position_size_multiplier"],
             stop_loss_multiplier=config["stop_loss_multiplier"],
             recommended_strategy=config["strategy"],
+            is_transitioning=self.is_transitioning,
+            regime_stability=self.regime_stability,
         )
 
     def _classify(self, vol_pct: float) -> VolatilityRegime:

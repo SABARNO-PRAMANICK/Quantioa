@@ -25,6 +25,8 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from quantioa.config import settings
 from quantioa.llm.client import sentiment_query
@@ -75,11 +77,13 @@ class SentimentService:
         self,
         symbols: list[str] | None = None,
         interval_hours: float = 6.0,
+        mode: str = "auto",
         cache: SentimentCache | None = None,
         redis_url: str | None = None,
     ) -> None:
         self.symbols = symbols or DEFAULT_SYMBOLS
         self.interval_seconds = interval_hours * 3600
+        self.mode = mode.lower().strip()
 
         if cache is not None:
             # Use the injected cache (e.g. from AI service's shared singleton)
@@ -96,6 +100,22 @@ class SentimentService:
             max_calls_per_day=int(os.getenv("SENTIMENT_MAX_CALLS", "12")),
             daily_budget_usd=float(os.getenv("SENTIMENT_DAILY_BUDGET", "2.0")),
         )
+
+    def _resolve_mode(self) -> str:
+        """Resolve effective mode as intraday or overnight.
+
+        `auto` chooses intraday during NSE market hours, overnight otherwise.
+        """
+        if self.mode in {"intraday", "overnight"}:
+            return self.mode
+
+        now_ist = datetime.now(tz=ZoneInfo("Asia/Kolkata"))
+        open_t = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
+        close_t = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
+        is_weekday = now_ist.weekday() < 5
+        if is_weekday and open_t <= now_ist <= close_t:
+            return "intraday"
+        return "overnight"
 
     async def start(self) -> None:
         """Connect cache and begin refresh loop."""
@@ -132,6 +152,26 @@ class SentimentService:
             succeeded,
             len(results),
         )
+
+        mode = self._resolve_mode()
+        if mode == "overnight":
+            import os
+            parts = []
+            for symbol in self.symbols:
+                cached = await self.cache.get(symbol)
+                if cached:
+                    parts.append(f"**{symbol}**: {cached.get('summary', 'N/A')}")
+            briefing = "\n\n".join(parts) if parts else "_No overnight data available._"
+
+            user_id = os.environ.get("SWARM_USER_ID", "system")
+            if hasattr(self.cache, "_redis") and self.cache._redis:
+                await self.cache._redis.set(
+                    f"morning_briefing:{user_id}",
+                    briefing,
+                    ex=86400,  # 24h TTL
+                )
+                logger.info("Morning briefing written for user=%s (%d chars)", user_id, len(briefing))
+
         return results
 
     async def refresh_symbol(self, symbol: str) -> bool:
@@ -151,10 +191,20 @@ class SentimentService:
             self.cost_tracker.budget_remaining,
         )
 
+        mode = self._resolve_mode()
+
         try:
             raw = await sentiment_query(
-                prompt=sent_prompts.user_prompt(symbol),
-                system_prompt=sent_prompts.SYSTEM,
+                prompt=(
+                    sent_prompts.user_prompt(symbol)
+                    if mode == "intraday"
+                    else sent_prompts.user_prompt_overnight(symbol)
+                ),
+                system_prompt=(
+                    sent_prompts.SYSTEM
+                    if mode == "intraday"
+                    else sent_prompts.SYSTEM_OVERNIGHT
+                ),
             )
 
             self.cost_tracker.record_call()
@@ -181,6 +231,7 @@ class SentimentService:
                 "factors": self._extract_factors(parsed),
                 "source": "perplexity_sonar_pro",
                 "model": settings.perplexity_model,
+                "mode": mode,
             }
 
             await self.cache.store(symbol, data)
@@ -277,10 +328,12 @@ async def main() -> None:
     interval = float(os.getenv("SENTIMENT_INTERVAL_HOURS", "6"))
     symbols_env = os.getenv("SENTIMENT_SYMBOLS", "")
     symbols = [s.strip() for s in symbols_env.split(",") if s.strip()] or None
+    mode = os.getenv("SENTIMENT_MODE", "auto")
 
     service = SentimentService(
         symbols=symbols,
         interval_hours=interval,
+        mode=mode,
     )
 
     if "--once" in sys.argv:

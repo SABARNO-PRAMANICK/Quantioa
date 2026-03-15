@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import suppress
 from contextlib import asynccontextmanager
 import time
 
@@ -21,10 +22,12 @@ from quantioa.db.engine import get_db
 from quantioa.db.crud import AuditTrailRepo
 
 from quantioa.config import settings
+from quantioa.engine.swarm_orchestrator import SwarmOrchestrator
 from quantioa.engine.strategy import AITradingStrategy
 from quantioa.models.enums import TradeSide
-from quantioa.models.types import Tick, Position, Order
+from quantioa.models.types import Tick, Position, Order, TradeProposal
 from quantioa.services.sentiment.cache import SentimentCache
+from quantioa.services.data.upstox_ws import UpstoxWebSocketClient
 from quantioa.portfolio.manager import PortfolioManager
 
 logger = logging.getLogger(__name__)
@@ -38,11 +41,32 @@ portfolio_manager: PortfolioManager = PortfolioManager()
 # Simulated state for position tracking
 current_positions: dict[str, float] = {}
 available_capital: float = 100_000.0
+swarm_ws_client: UpstoxWebSocketClient | None = None
+swarm_orchestrator: SwarmOrchestrator | None = None
+swarm_orchestrator_task: asyncio.Task | None = None
+swarm_ws_task: asyncio.Task | None = None
+
+
+async def _swarm_broker_executor(proposal: TradeProposal) -> bool:
+    """Execute a swarm proposal via existing broker execution path."""
+    capital_per_trade = float(os.environ.get("SWARM_CAPITAL_PER_TRADE", "10000"))
+    try:
+        await _execute_trade(
+            symbol=proposal.symbol,
+            side=proposal.action,
+            capital_allocation=capital_per_trade,
+            current_price=proposal.entry_price,
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Swarm broker executor failed for %s: %s", proposal.symbol, exc)
+        return False
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and Shutdown logic."""
-    global kafka_consumer
+    global kafka_consumer, swarm_ws_client, swarm_orchestrator
+    global swarm_orchestrator_task, swarm_ws_task
     
     # 1. Connect to Sentiment Cache
     await sentiment_cache.connect()
@@ -66,9 +90,61 @@ async def lifespan(app: FastAPI):
     # Start the tick processing loop in background
     asyncio.create_task(process_ticks())
 
+    # 4. Optional Phase-8 swarm startup (guarded to avoid accidental boot).
+    swarm_enabled = os.environ.get("SWARM_ENABLED", "false").lower() in {
+        "1", "true", "yes", "on"
+    }
+    if swarm_enabled:
+        swarm_symbols_env = os.environ.get("SWARM_SYMBOLS", "")
+        swarm_symbols = [
+            s.strip() for s in swarm_symbols_env.split(",") if s.strip()
+        ] or list(strategies.keys())
+
+        api_key = os.environ.get("UPSTOX_API_KEY", "")
+        access_token = os.environ.get("UPSTOX_ACCESS_TOKEN", "")
+
+        if not api_key or not access_token:
+            logger.warning(
+                "SWARM_ENABLED=true but Upstox credentials are missing; "
+                "swarm startup skipped"
+            )
+        elif not swarm_symbols:
+            logger.warning("SWARM_ENABLED=true but no symbols resolved; swarm startup skipped")
+        else:
+            swarm_ws_client = UpstoxWebSocketClient(
+                api_key=api_key,
+                access_token=access_token,
+            )
+            swarm_ws_client.subscribe(swarm_symbols)
+            swarm_ws_task = asyncio.create_task(swarm_ws_client.connect_and_listen())
+
+            swarm_orchestrator = SwarmOrchestrator(
+                redis_url=settings.redis_url,
+                ws_client=swarm_ws_client,
+                user_id=os.environ.get("SWARM_USER_ID", "system"),
+                symbols=swarm_symbols,
+                broker_executor=_swarm_broker_executor,
+                portfolio_manager=portfolio_manager,
+            )
+            swarm_orchestrator_task = asyncio.create_task(swarm_orchestrator.start())
+            logger.info("SwarmOrchestrator started for symbols=%s", swarm_symbols)
+
     yield
 
     # Shutdown
+    if swarm_orchestrator:
+        await swarm_orchestrator.stop()
+
+    if swarm_orchestrator_task and not swarm_orchestrator_task.done():
+        swarm_orchestrator_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await swarm_orchestrator_task
+
+    if swarm_ws_task and not swarm_ws_task.done():
+        swarm_ws_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await swarm_ws_task
+
     if kafka_consumer:
         await kafka_consumer.stop()
     logger.info("Trading Engine stopped.")

@@ -15,6 +15,7 @@ Both channels support auto-reconnect and callback-based event handling.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import logging
 import uuid
@@ -29,6 +30,42 @@ logger = logging.getLogger(__name__)
 
 # Type alias for callbacks
 Callback = Callable[[dict], None]
+
+
+def _decode_ws_message(message: bytes | str) -> dict | None:
+    """Decode WS payload with JSON fallback and protobuf best-effort support."""
+    if isinstance(message, str):
+        try:
+            return json.loads(message)
+        except json.JSONDecodeError:
+            return None
+
+    # Binary payload path: try UTF-8 JSON first.
+    try:
+        return json.loads(message.decode("utf-8"))
+    except Exception:
+        pass
+
+    # Best-effort protobuf decode for Upstox market feed responses.
+    candidates = [
+        ("upstox_client.feeder.proto.MarketDataFeed_pb2", "FeedResponse"),
+        ("upstox_client.feed.market_data_feed_pb2", "FeedResponse"),
+    ]
+
+    for module_name, message_name in candidates:
+        try:
+            module = importlib.import_module(module_name)
+            message_cls = getattr(module, message_name)
+            payload = message_cls()
+            payload.ParseFromString(message)
+
+            from google.protobuf.json_format import MessageToDict
+
+            return MessageToDict(payload, preserving_proto_field_name=True)
+        except Exception:
+            continue
+
+    return None
 
 
 def _import_websockets():
@@ -123,12 +160,10 @@ class MarketDataStream:
                 async for message in self._ws:
                     retries = 0  # Reset on successful message
                     try:
-                        # V3 feed sends JSON messages (after SDK decoding)
-                        if isinstance(message, bytes):
-                            # Binary protobuf — for now, try JSON decode
-                            data = json.loads(message.decode("utf-8"))
-                        else:
-                            data = json.loads(message)
+                        data = _decode_ws_message(message)
+                        if data is None:
+                            logger.warning("Failed to decode market message: unsupported payload")
+                            continue
 
                         msg_type = data.get("type", "")
                         if msg_type == "market_info":
@@ -143,7 +178,7 @@ class MarketDataStream:
                                 }
                                 for cb in self._tick_callbacks:
                                     cb(enriched)
-                    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                    except Exception as e:  # noqa: BLE001
                         logger.warning("Failed to decode market message: %s", e)
 
             except Exception as e:
@@ -337,10 +372,10 @@ class PortfolioStream:
                 async for message in self._ws:
                     retries = 0
                     try:
-                        if isinstance(message, bytes):
-                            data = json.loads(message.decode("utf-8"))
-                        else:
-                            data = json.loads(message)
+                        data = _decode_ws_message(message)
+                        if data is None:
+                            logger.warning("Failed to decode portfolio message: unsupported payload")
+                            continue
 
                         update_type = data.get("update_type", "")
 
@@ -359,7 +394,7 @@ class PortfolioStream:
                         else:
                             logger.debug("Unknown portfolio update type: %s", update_type)
 
-                    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                    except Exception as e:  # noqa: BLE001
                         logger.warning("Failed to decode portfolio message: %s", e)
 
             except Exception as e:

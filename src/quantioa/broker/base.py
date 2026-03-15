@@ -72,6 +72,11 @@ class BrokerAdapter(ABC):
         ...
 
     @abstractmethod
+    async def get_equity(self) -> float:
+        """Get total account equity for portfolio-level risk checks."""
+        ...
+
+    @abstractmethod
     async def modify_order(
         self,
         order_id: str,

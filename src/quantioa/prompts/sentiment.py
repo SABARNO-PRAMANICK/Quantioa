@@ -73,6 +73,13 @@ Return your response as a single valid JSON object with keys: \
 "headlines" (list of strings). No markdown, no code fences — only JSON.\
 """
 
+SYSTEM_OVERNIGHT = """\
+You are preparing an overnight pre-market briefing for Indian equities. \
+Prioritize events from the previous close through pre-open: global cues, \
+macro releases, earnings, policy updates, and likely opening-session impact. \
+Return only valid JSON using the same schema as SYSTEM.\
+"""
+
 
 # ─── User Prompt Builders ─────────────────────────────────────────────────────
 
@@ -152,3 +159,26 @@ def user_prompt_short(symbol: str) -> str:
         f'"risks" (list of strings), "catalysts" (list of strings). '
         f"No markdown, no code fences — return ONLY the JSON."
     )
+
+
+def user_prompt_overnight(symbol: str) -> str:
+   """Build a pre-market overnight sentiment prompt.
+
+   Focuses on information that influences next-session open and first-hour flow.
+   """
+   return f"""\
+Prepare an OVERNIGHT pre-market sentiment briefing for **{symbol}** in India.
+
+Time scope:
+- Include events from the prior Indian market close to now.
+- Emphasize implications for next session open and first 60-90 minutes.
+
+Coverage requirements:
+1. Global overnight setup (US close, Asia open, rates, DXY, oil, gold, VIX)
+2. Fresh macro/policy headlines likely to move Indian risk assets
+3. Company/sector-specific earnings, guidance, regulatory events, or newsflow
+4. Derivatives and positioning signals for potential gap/opening pressure
+5. Explicit next-session risks and catalysts, ranked by impact
+
+Return ONLY one JSON object using the exact schema in the system prompt.\
+"""

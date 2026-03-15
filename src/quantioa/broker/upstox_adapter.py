@@ -584,6 +584,10 @@ class UpstoxAdapter(BrokerAdapter):
         equity = margin_data.get("equity", {})
         return float(equity.get("available_margin", 0))
 
+    async def get_equity(self) -> float:
+        """Get account equity for portfolio-level exposure checks."""
+        return await self.get_account_balance()
+
     # ── P&L & Charges ──────────────────────────────────────────────────────
 
     async def get_pnl_report_meta(

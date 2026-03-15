@@ -342,6 +342,10 @@ class ZerodhaAdapter(BrokerAdapter):
         equity = data.get("data", {}).get("equity", {})
         return float(equity.get("net", 0)) # Net cash balance
 
+    async def get_equity(self) -> float:
+        """Get account equity for portfolio-level exposure checks."""
+        return await self.get_account_balance()
+
     # ── Helpers ────────────────────────────────────────────────────────────
 
     def _parse_order(self, data: dict) -> OrderResponse:

@@ -7,6 +7,7 @@ Supports reasoning mode with chain-of-thought continuation for compatible models
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -157,3 +158,82 @@ async def sentiment_query(
         temperature=0.3,
     )
     return result["content"]
+
+
+async def swarm_inference(
+    system_prompt: str,
+    user_prompt: str,
+    model: str | None = None,
+    max_retries: int = 3,
+    temperature: float = 0.3,
+    max_tokens: int = 512,
+) -> dict:
+    """Single-shot LLM inference optimised for the swarm worker pool.
+
+    Unlike ``chat_with_reasoning``, this function:
+    - Sends exactly one request (no continuation or reasoning steps)
+    - Uses a fixed temperature=0.3 for deterministic, consistent outputs
+    - Implements exponential backoff for rate-limit (HTTP 429) errors
+    - Returns JSON-parseable content dicts for direct proposal parsing
+
+    Used by both swarm workers (execute_deep_dive) and the PM evaluator
+    (PortfolioManager.evaluate_proposal).
+
+    Args:
+        system_prompt: System prompt defining the agent's persona/constraints.
+        user_prompt: User prompt containing market context and task.
+        model: Override model string. Defaults to ``settings.worker_model``.
+        max_retries: Number of retry attempts on rate-limit errors.
+        temperature: Sampling temperature (0.3 = focused, near-deterministic).
+        max_tokens: Maximum output tokens (512 is sufficient for JSON proposals).
+
+    Returns:
+        Dict with keys:
+            content (str): The raw model response text.
+            usage (dict): Token usage — prompt_tokens, completion_tokens.
+
+    Raises:
+        RuntimeError: If all retries are exhausted.
+    """
+    client = get_openrouter_client()
+    _model = model or settings.worker_model
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+    last_exc: Exception | None = None
+    for attempt in range(max_retries):
+        try:
+            response = await client.chat.completions.create(
+                model=_model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            content = response.choices[0].message.content or ""
+            usage = {}
+            if response.usage:
+                usage = {
+                    "prompt_tokens": response.usage.prompt_tokens,
+                    "completion_tokens": response.usage.completion_tokens,
+                }
+            return {"content": content, "usage": usage}
+
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            error_str = str(exc)
+            if "429" in error_str or "rate limit" in error_str.lower():
+                wait = 2 ** (attempt + 1)  # 2s, 4s, 8s
+                logger.warning(
+                    "swarm_inference: rate limited (attempt %d/%d), retrying in %ds",
+                    attempt + 1, max_retries, wait,
+                )
+                await asyncio.sleep(wait)
+            else:
+                # Non-rate-limit error — raise immediately
+                raise
+
+    raise RuntimeError(
+        f"swarm_inference: exhausted {max_retries} retries. Last error: {last_exc}"
+    )

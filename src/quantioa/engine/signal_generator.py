@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from quantioa.increments.kalman_filter import KalmanFilter1D
 from quantioa.models.enums import TradeSignal, VolatilityRegime
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,13 @@ class SignalGenerator:
     W_KELLY      = 0.08
     W_SENTIMENT  = 0.15
 
+    def __init__(self) -> None:
+        # Kalman filter for OFI smoothing (Phase 8)
+        # Reduces high-frequency noise in the order flow signal before weighting.
+        self._ofi_kalman: KalmanFilter1D = KalmanFilter1D(
+            process_noise=1e-4, measurement_noise=1e-2
+        )
+
     def generate(
         self,
         indicators: dict,
@@ -83,8 +91,9 @@ class SignalGenerator:
         # 1. Technical score from indicators
         tech_score = self._compute_technical_score(indicators)
 
-        # 2. OFI score
-        ofi_score = ofi_result.get("signal_strength", 0.0)
+        # 2. OFI score — smoothed via Kalman filter (Phase 8)
+        raw_ofi_score = ofi_result.get("signal_strength", 0.0)
+        ofi_score = self._ofi_kalman.update(raw_ofi_score)  # Adaptive smoothing, O(1)
         ofi_direction = ofi_result.get("direction", 0)  # +1 or -1
 
         # 3. Regime

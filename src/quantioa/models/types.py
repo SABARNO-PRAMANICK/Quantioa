@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -379,3 +380,65 @@ class ExecutionMetrics:
 
     # Broker reported
     broker_latency_ms: int = 0
+
+
+# =============================================================================
+# Phase 8: Autonomous Multi-Agent Swarm Architecture — Data Models
+# =============================================================================
+
+
+@dataclass
+class DeepDiveTask:
+    """Task pushed onto the swarm's async priority queue for a worker to process.
+
+    Priority 0 = urgent (anomaly-triggered), priority 1 = normal (heartbeat).
+    The ``__lt__`` method is required by ``asyncio.PriorityQueue`` so that the
+    queue can order tasks when priorities are equal.
+    """
+
+    symbol: str
+    source: str  # "heartbeat" | "anomaly" | "manual"
+    priority: int = 1
+    created_at: float = field(default_factory=time.time)
+
+    def __lt__(self, other: "DeepDiveTask") -> bool:
+        return self.priority < other.priority
+
+
+@dataclass
+class TradeProposal:
+    """Output from a swarm Worker agent, forwarded to the PM for approval.
+
+    The worker always returns a fully-formed proposal. HOLD proposals are
+    discarded before reaching the PM queue.
+    """
+
+    symbol: str
+    action: str  # "BUY" | "SELL" | "HOLD"
+    confidence: float  # 0.0 – 1.0
+    entry_price: float
+    stop_loss: float
+    take_profit: float
+    reasoning: str
+    worker_id: int
+    created_at: float = field(default_factory=time.time)
+
+
+@dataclass
+class AnomalySnapshot:
+    """Diagnostic output of the anomaly detector for a single tick.
+
+    Stored in Redis for observability and used by the swarm orchestrator
+    to log anomaly statistics per symbol.
+    """
+
+    symbol: str
+    composite_score: float  # 0.0 – 1.0 (weighted sum of all channels)
+    volume_spike_score: float  # Channel 1
+    price_velocity_score: float  # Channel 2
+    indicator_divergence_score: float  # Channel 3
+    regime_transition_score: float  # Channel 4
+    ofi_surge_score: float  # Channel 5
+    vpin_toxicity_score: float  # Channel 6
+    triggered: bool  # True if composite >= threshold AND cooldown expired
+    timestamp: float = field(default_factory=time.time)
