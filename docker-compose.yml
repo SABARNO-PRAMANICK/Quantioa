@@ -49,6 +49,26 @@ services:
     networks:
       - quantioa-net
 
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: quantioa-timescaledb
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: quantioa_ticks
+      POSTGRES_USER: quantioa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5434:5432"
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U quantioa" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - quantioa-net
+
   redis:
     image: redis:7-alpine
     container_name: quantioa-redis
@@ -319,6 +339,8 @@ services:
 
 volumes:
   postgres_data:
+    driver: local
+  timescaledb_data:
     driver: local
   redis_data:
     driver: local

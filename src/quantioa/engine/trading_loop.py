@@ -41,9 +41,10 @@ from quantioa.models.types import (
     ExecutionMetrics,
     IntentToTrade,
     Order,
-    Tick,
     TradeResult,
 )
+from quantioa.engine.event_types import MarketEvent
+from quantioa.engine.data_source import DataSource
 from quantioa.risk.framework import RiskFramework
 from quantioa.services.sentiment.cache import SentimentCache
 from quantioa.services.sentiment.reader import SentimentReader
@@ -100,9 +101,18 @@ class TradingLoop:
 
     Usage:
         loop = TradingLoop(broker=paper_adapter, capital=100_000)
-        for tick in ticks:
-            result = await loop.process_tick(tick)
+        await loop.run(data_source)
     """
+
+    async def run(self, source: DataSource) -> dict:
+        """Run the loop utilizing a DataSource until exhaustion or interruption."""
+        logger.info(f"Starting TradingLoop with {source.__class__.__name__}")
+        
+        async for event in source.get_events():
+            await self.process_tick(event)
+            
+        logger.info("DataSource exhausted. Returning LoopStats.")
+        return {"stats": self.summary()}
 
     def __init__(
         self,
@@ -149,7 +159,7 @@ class TradingLoop:
         self._trade_counter = 0
         self._needs_fresh_data = False  # Block-and-Skip flag
 
-    async def process_tick(self, tick: Tick) -> dict:
+    async def process_tick(self, tick: MarketEvent) -> dict:
         """Process a single tick through the full pipeline.
 
         Returns a dict with:
@@ -238,7 +248,7 @@ class TradingLoop:
         self.stats.trades_attempted += 1
         return result
 
-    async def _generate_signal(self, ind: dict, tick: Tick) -> SignalOutput:
+    async def _generate_signal(self, ind: dict, tick: MarketEvent) -> SignalOutput:
         """Run all increments and generate combined signal."""
         # OFI via synthetic order book from tick data
         bias = (tick.close - tick.open) / max(tick.high - tick.low, 0.01)
@@ -302,7 +312,7 @@ class TradingLoop:
             sentiment_result=sentiment_dict,
         )
 
-    async def _open_position(self, tick: Tick, signal: SignalOutput, atr: float) -> None:
+    async def _open_position(self, tick: MarketEvent, signal: SignalOutput, atr: float) -> None:
         """Open a new position using the ExecutionManager.
 
         Phase 6: Evaluates slippage, selects optimal execution strategy
@@ -410,7 +420,7 @@ class TradingLoop:
         # Register with risk framework
         self.risk.register_position(tick.symbol, side.value, tick.close, atr)
 
-    async def _close_position(self, tick: Tick, reason: str = "") -> float:
+    async def _close_position(self, tick: MarketEvent, reason: str = "") -> float:
         """Close current position and return P&L."""
         if self._position_side == "LONG":
             pnl = (tick.close - self._entry_price) * self.trade_qty
@@ -461,7 +471,7 @@ class TradingLoop:
             return signal.confidence > 0.4
         return False
 
-    async def fetch_fresh_tick(self) -> Tick | None:
+    async def fetch_fresh_tick(self) -> MarketEvent | None:
         """Fetch the absolute latest market snapshot after AI decision.
 
         Phase 6 Block-and-Skip: Called after the AI returns a decision
@@ -470,14 +480,13 @@ class TradingLoop:
         """
         try:
             quote = await self.broker.get_quote(self.symbol)
-            return Tick(
+            return MarketEvent(
                 timestamp=quote.timestamp,
                 symbol=self.symbol,
-                open=quote.price,
-                high=quote.price,
-                low=quote.price,
-                close=quote.price,
+                price=quote.price,
                 volume=quote.volume,
+                bid=quote.bid,
+                ask=quote.ask,
             )
         except Exception as e:
             logger.error("Failed to fetch fresh tick: %s", e)

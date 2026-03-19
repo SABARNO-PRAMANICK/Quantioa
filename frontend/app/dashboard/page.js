@@ -1,546 +1,113 @@
 "use client";
 
-import {
-  TrendingUp, Activity, Crosshair, ArrowDownRight,
-  Clock, Info, Zap, ShieldOff, ShieldCheck,
-} from "lucide-react";
-import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid,
-  Tooltip, ResponsiveContainer,
-} from "recharts";
-import styles from "./page.module.css";
-import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect, useRef, useCallback } from "react";
-import { api } from "../lib/api";
-import { useWebSocket } from "../lib/useWebSocket";
-import { useAuth } from "../context/AuthContext";
-import { PreMarketNudge } from "../components/dashboard/PreMarketNudge";
+import React, { useState, useEffect } from 'react';
+import GridLayout from 'react-grid-layout';
+import 'react-grid-layout/css/styles.css';
+import 'react-resizable/css/styles.css';
 
-// ── Animated Counter Hook ────────────────────────────────────────────────────
+import WhatIfSimulator from '../../components/dashboard/WhatIfSimulator';
+import BarReplay from '../../components/dashboard/BarReplay';
+import RiskSurface3D from '../../components/dashboard/RiskSurface3D';
 
-function useAnimatedCounter(target, duration = 1200) {
-  const [value, setValue] = useState(0);
-  const startTime = useRef(null);
-  const rafId = useRef(null);
-
-  useEffect(() => {
-    startTime.current = performance.now();
-    const from = 0;
-
-    function tick(now) {
-      const elapsed = now - startTime.current;
-      const progress = Math.min(elapsed / duration, 1);
-      // Ease-out cubic
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setValue(from + (target - from) * eased);
-      if (progress < 1) {
-        rafId.current = requestAnimationFrame(tick);
-      }
-    }
-
-    rafId.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId.current);
-  }, [target, duration]);
-
-  return value;
-}
-
-// ── Live Clock Hook ──────────────────────────────────────────────────────────
-
-function useLiveClock() {
-  const [time, setTime] = useState("");
-
-  useEffect(() => {
-    function update() {
-      const now = new Date();
-      setTime(
-        now.toLocaleTimeString("en-IN", {
-          timeZone: "Asia/Kolkata",
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: false,
-        })
-      );
-    }
-    update();
-    const id = setInterval(update, 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  return time;
-}
-
-// ── Market Session ───────────────────────────────────────────────────────────
-
-function getMarketSession() {
-  const now = new Date();
-  const ist = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
-  const h = ist.getHours();
-  const m = ist.getMinutes();
-  const mins = h * 60 + m;
-
-  if (mins >= 555 && mins < 930) return { label: "Market Open", color: "#10b981" };       // 9:15 - 15:30
-  if (mins >= 540 && mins < 555) return { label: "Pre-Market", color: "#f59e0b" };        // 9:00 - 9:15
-  if (mins >= 930 && mins < 960) return { label: "Post-Market", color: "#f59e0b" };       // 15:30 - 16:00
-  return { label: "Market Closed", color: "#ef4444" };
-}
-
-// ── Custom Tooltip ───────────────────────────────────────────────────────────
-
-function ChartTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className={styles.customTooltip}>
-      <div className={styles.tooltipTime}>{label}</div>
-      <div className={styles.tooltipValue}>₹{payload[0].value.toLocaleString()}</div>
+// Mock KPI Components
+const KPICard = ({ title, value, change, isPositive }) => (
+  <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 h-full flex flex-col justify-between">
+    <h3 className="text-slate-400 text-sm font-medium">{title}</h3>
+    <div className="flex items-end justify-between">
+      <div className="text-3xl font-bold text-white">{value}</div>
+      <div className={`text-sm font-semibold flex items-center ${isPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
+        {isPositive ? '↑' : '↓'} {change}
+      </div>
     </div>
-  );
-}
+  </div>
+);
 
-// ── Main Dashboard ───────────────────────────────────────────────────────────
-
-export default function Dashboard() {
-  const { user } = useAuth();
-  const firstName = user?.full_name?.split(" ")[0] || user?.email?.split("@")[0] || "Trader";
-  const clock = useLiveClock();
-  const session = getMarketSession();
-
-  const [metrics, setMetrics] = useState({
-    netLiquidity: 0,
-    liquidityChange: 0,
-    winRate: 0,
-    sharpeRatio: 0,
-    activeStrategies: 0,
-    maxDrawdown: 0,
-  });
-
-  const [performanceData, setPerformanceData] = useState([]);
-  const [activePositions, setActivePositions] = useState([]);
-  const [aiDecisions, setAiDecisions] = useState([]);
-
-  // Kill switch state
-  const [killSwitchActive, setKillSwitchActive] = useState(false);
-  const [showKillConfirm, setShowKillConfirm] = useState(false);
-
-  // Animated counters
-  const animLiquidity = useAnimatedCounter(metrics.netLiquidity, 1400);
-  const animWinRate = useAnimatedCounter(metrics.winRate, 1000);
-  const animStrategies = useAnimatedCounter(metrics.activeStrategies, 800);
-  const animDrawdown = useAnimatedCounter(Math.abs(metrics.maxDrawdown), 1000);
-
-  // Kill switch toggle with confirmation
-  const handleKillSwitch = useCallback(async () => {
-    if (!killSwitchActive) {
-      setShowKillConfirm(true);
-    } else {
-      try {
-        const status = await api.post("/trading/kill-switch", { action: "resume" });
-        setKillSwitchActive(status.global_halt);
-      } catch {
-        setKillSwitchActive(false);
-      }
-    }
-  }, [killSwitchActive]);
-
-  const confirmKillSwitch = useCallback(async () => {
-    setShowKillConfirm(false);
-    try {
-      const status = await api.post("/trading/kill-switch", {
-        action: "halt",
-        reason: "Manual dashboard halt",
-      });
-      setKillSwitchActive(status.global_halt);
-    } catch {
-      setKillSwitchActive(true); // Assume it worked if offline
-    }
-  }, []);
-
-  // Fetch initial data from backend
+export default function DashboardPage() {
+  const [mounted, setMounted] = useState(false);
+  
   useEffect(() => {
-    const fetchInitials = async () => {
-      try {
-        const riskMetrics = await api.get("/risk/portfolio-metrics");
-        if (riskMetrics) setMetrics(prev => ({ ...prev, ...riskMetrics }));
-        const openPos = await api.get("/risk/positions");
-        if (openPos instanceof Array && openPos.length > 0) setActivePositions(openPos);
-      } catch {
-        console.log("Using local UI fallbacks — backend DB not seeded.");
-      }
-
-      // Fetch kill switch status
-      try {
-        const ksStatus = await api.get("/trading/kill-switch/status");
-        if (ksStatus) setKillSwitchActive(ksStatus.global_halt);
-      } catch {
-        // Kill switch service unavailable — stay with default
-      }
-    };
-    fetchInitials();
+    const timer = setTimeout(() => setMounted(true), 0);
+    return () => clearTimeout(timer);
   }, []);
 
-  // WebSocket live feeds
-  const { isConnected: isAlertWsConnected } = useWebSocket("/ws/alerts/notifications", {
-    onMessage: (newAlert) => {
-      if (newAlert) {
-        setAiDecisions(prev => [newAlert, ...prev].slice(0, 50));
-      }
-    },
-  });
+  // Default Grid Layout
+  const layout = [
+    { i: 'kpi-sharpe', x: 0, y: 0, w: 3, h: 2 },
+    { i: 'kpi-sortino', x: 3, y: 0, w: 3, h: 2 },
+    { i: 'kpi-mdd', x: 6, y: 0, w: 3, h: 2 },
+    { i: 'kpi-profit', x: 9, y: 0, w: 3, h: 2 },
+    { i: 'chart-equity', x: 0, y: 2, w: 8, h: 6 },
+    { i: 'tools-whatif', x: 8, y: 2, w: 4, h: 6 },
+    { i: 'tools-3drisk', x: 0, y: 8, w: 12, h: 6 },
+  ];
 
-  const { isConnected: isPosWsConnected } = useWebSocket("/ws/portfolio/positions", {
-    onMessage: (update) => {
-      if (update) {
-        setActivePositions(prev => {
-          const idx = prev.findIndex(p => p.symbol === update.symbol);
-          if (idx > -1) {
-            const copy = [...prev];
-            copy[idx] = { ...copy[idx], ...update };
-            return copy;
-          }
-          return [update, ...prev];
-        });
-      }
-    },
-  });
-
-  // ── Animation Variants ─────────────────────────────────────────────────────
-
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.08 } },
-  };
-
-  const itemVariants = {
-    hidden: { opacity: 0, y: 16 },
-    show: {
-      opacity: 1,
-      y: 0,
-      transition: { type: "spring", stiffness: 400, damping: 28 },
-    },
-  };
-
-  const killSwitchVariants = {
-    hidden: { opacity: 0, scale: 0.95 },
-    show: {
-      opacity: 1,
-      scale: 1,
-      transition: { type: "spring", stiffness: 300, damping: 24 },
-    },
-  };
+  if (!mounted) return <div className="min-h-screen bg-[#050B14]" />;
 
   return (
-    <motion.div
-      className={styles.dashboard}
-      variants={containerVariants}
-      initial="hidden"
-      animate="show"
-    >
-      {/* ── Header ──────────────────────────────────────────────────────── */}
-      <motion.div className={styles.header} variants={itemVariants}>
+    <div className="min-h-screen bg-[#050B14] p-8 text-white font-sans">
+      <div className="flex justify-between items-center mb-8">
         <div>
-          <h1 className={styles.title}>Welcome back, {firstName}</h1>
-          <p className={styles.subtitle}>
-            System status: All engines operating at optimal parameters.
-          </p>
+          <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
+            Institutional Dashboard
+          </h1>
+          <p className="text-slate-400 mt-1">NIFTY50 Volatility Arbitrage v2</p>
         </div>
-        <div className={styles.headerRight}>
-          <div className={styles.clockChip}>
-            <Clock size={14} />
-            <span className={styles.clockTime}>{clock}</span>
-            <span className={styles.clockLabel}>IST</span>
-          </div>
-          <div className={styles.liveIndicator}>
-            <span
-              className={styles.pulseDot}
-              style={{ backgroundColor: session.color }}
-            />
-            {session.label}
-          </div>
+        <div className="flex gap-4">
+          <button className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-sm font-medium transition-colors">
+            Reset Layout
+          </button>
+          <button className="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg text-sm font-medium transition-colors shadow-[0_0_15px_rgba(37,99,235,0.3)]">
+            Export Tearsheet
+          </button>
         </div>
-      </motion.div>
-
-      {/* ── Pre-Market Nudge ────────────────────────────────────────────── */}
-      <PreMarketNudge />
-
-      {/* ── Kill Switch ─────────────────────────────────────────────────── */}
-      <motion.div
-        className={`${styles.killSwitchPanel} ${killSwitchActive ? styles.killActive : ""}`}
-        variants={killSwitchVariants}
-      >
-        <div className={styles.killSwitchLeft}>
-          <div className={styles.killSwitchIcon}>
-            {killSwitchActive ? <ShieldOff size={20} /> : <Zap size={20} />}
-          </div>
-          <div>
-            <div className={styles.killSwitchTitle}>
-              {killSwitchActive ? "⛔ ALL TRADING HALTED" : "Emergency Kill Switch"}
-            </div>
-            <div className={styles.killSwitchDesc}>
-              {killSwitchActive
-                ? "All orders are blocked. Resume to re-enable trading."
-                : "Instantly halts ALL orders across every strategy."}
-            </div>
-          </div>
-        </div>
-        <button
-          className={`${styles.killSwitchBtn} ${killSwitchActive ? styles.killBtnResume : styles.killBtnHalt}`}
-          onClick={handleKillSwitch}
-        >
-          {killSwitchActive ? (
-            <><ShieldCheck size={16} /> Resume Trading</>
-          ) : (
-            <><ShieldOff size={16} /> Halt All Trades</>
-          )}
-        </button>
-      </motion.div>
-
-      {/* ── Kill Switch Confirm Modal ───────────────────────────────────── */}
-      <AnimatePresence>
-        {showKillConfirm && (
-          <motion.div
-            className={styles.modalOverlay}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setShowKillConfirm(false)}
-          >
-            <motion.div
-              className={styles.confirmModal}
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className={styles.modalIcon}>
-                <ShieldOff size={32} />
-              </div>
-              <h3 className={styles.modalTitle}>Activate Kill Switch?</h3>
-              <p className={styles.modalDesc}>
-                This will immediately block ALL new orders across every strategy and user.
-                Open positions will NOT be closed automatically.
-              </p>
-              <div className={styles.modalActions}>
-                <button
-                  className={styles.modalCancel}
-                  onClick={() => setShowKillConfirm(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className={styles.modalConfirm}
-                  onClick={confirmKillSwitch}
-                >
-                  <ShieldOff size={14} /> Confirm Halt
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* ── Metric Cards ────────────────────────────────────────────────── */}
-      <div className={styles.metricsGrid}>
-        <motion.div className={styles.metricCard} variants={itemVariants}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>Net Liquidity</span>
-            <Activity size={16} className={styles.metricIcon} />
-          </div>
-          <div className={styles.metricValue}>
-            ₹{Math.round(animLiquidity).toLocaleString()}
-          </div>
-          <div className={styles.metricMeta}>
-            <span className={`${styles.pnlGlow} ${metrics.liquidityChange >= 0 ? styles.positive : styles.negative}`}>
-              {metrics.liquidityChange >= 0 ? "+" : ""}
-              ₹{Math.abs(metrics.liquidityChange).toLocaleString()}
-            </span>{" "}
-            Today
-          </div>
-        </motion.div>
-
-        <motion.div className={styles.metricCard} variants={itemVariants}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>Win Rate (30D)</span>
-            <Crosshair size={16} className={styles.metricIcon} />
-          </div>
-          <div className={styles.metricValue}>
-            {animWinRate.toFixed(1)}%
-          </div>
-          <div className={styles.metricMeta}>
-            Sharpe Ratio:{" "}
-            <span className={styles.highlight}>{metrics.sharpeRatio}</span>
-          </div>
-        </motion.div>
-
-        <motion.div className={styles.metricCard} variants={itemVariants}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>Active Strategies</span>
-            <TrendingUp size={16} className={styles.metricIcon} />
-          </div>
-          <div className={styles.metricValue}>
-            {Math.round(animStrategies)}
-          </div>
-          <div className={styles.metricMeta}>
-            Risk Exposure:{" "}
-            <span className={styles.highlight}>Medium</span>
-          </div>
-        </motion.div>
-
-        <motion.div className={styles.metricCard} variants={itemVariants}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>Max Drawdown</span>
-            <ArrowDownRight size={16} className={styles.metricIcon} />
-          </div>
-          <div className={styles.metricValue}>
-            -{animDrawdown.toFixed(1)}%
-          </div>
-          <div className={styles.metricMeta}>
-            Limit set at:{" "}
-            <span className={styles.highlight}>-20.0%</span>
-          </div>
-        </motion.div>
       </div>
 
-      {/* ── Main Grid: Chart + AI Feed ──────────────────────────────────── */}
-      <div className={styles.mainGrid}>
-        <motion.div
-          className={`${styles.panel} ${styles.chartPanel}`}
-          variants={itemVariants}
+      <div className="layout-container">
+        <GridLayout
+          className="layout"
+          layout={layout}
+          cols={12}
+          rowHeight={80}
+          width={1600}
+          draggableHandle=".drag-handle"
+          margin={[24, 24]}
         >
-          <div className={styles.panelHeader}>
-            <h2 className={styles.panelTitle}>Portfolio Trajectory</h2>
-            <div className={styles.chartActions}>
-              <button className={`${styles.chartBtn} ${styles.active}`}>
-                1D
-              </button>
-              <button className={styles.chartBtn}>1W</button>
-              <button className={styles.chartBtn}>1M</button>
-              <button className={styles.chartBtn}>ALL</button>
+          {/* KPI Row */}
+          <div key="kpi-sharpe" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <KPICard title="Sharpe Ratio" value="2.45" change="0.12" isPositive={true} />
+          </div>
+          <div key="kpi-sortino" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <KPICard title="Sortino Ratio" value="3.12" change="0.45" isPositive={true} />
+          </div>
+          <div key="kpi-mdd" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <KPICard title="Max Drawdown" value="-4.2%" change="1.1%" isPositive={false} />
+          </div>
+          <div key="kpi-profit" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <KPICard title="Profit Factor" value="1.85" change="0.05" isPositive={true} />
+          </div>
+
+          {/* Main Visualizations */}
+          <div key="chart-equity" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+            <h3 className="text-slate-400 text-sm font-medium mb-4">Historical Replay & Traversal</h3>
+            <div className="h-[calc(100%-2rem)] w-full">
+              <BarReplay symbol="NIFTY50" />
             </div>
           </div>
-          <div className={styles.chartContainer}>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={performanceData}
-                margin={{ top: 10, right: 0, left: 0, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#AD0021" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#AD0021" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="rgba(255,255,255,0.05)"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="time"
-                  stroke="rgba(255,255,255,0.4)"
-                  fontSize={12}
-                  tickLine={false}
-                  axisLine={false}
-                  dy={10}
-                />
-                <YAxis domain={["dataMin - 1000", "dataMax + 1000"]} hide />
-                <Tooltip content={<ChartTooltip />} />
-                <Area
-                  type="monotone"
-                  dataKey="value"
-                  stroke="#AD0021"
-                  strokeWidth={2}
-                  fillOpacity={1}
-                  fill="url(#colorValue)"
-                  animationDuration={1500}
-                  animationEasing="ease-out"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </motion.div>
 
-        <motion.div
-          className={`${styles.panel} ${styles.feedPanel}`}
-          variants={itemVariants}
-        >
-          <div className={styles.panelHeader}>
-            <h2 className={styles.panelTitle}>Live AI Decisions</h2>
-            <Info size={16} className={styles.infoIcon} />
+          <div key="tools-whatif" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+            <h3 className="text-slate-400 text-sm font-medium mb-4">What-If Scenario Simulator</h3>
+            <div className="h-[calc(100%-2rem)] w-full">
+              <WhatIfSimulator baseSharpe={2.45} baseReturn={18.5} baseDD={4.2} />
+            </div>
           </div>
-          <div className={styles.feedList}>
-            {aiDecisions.map((decision, idx) => (
-              <div key={idx} className={styles.feedItem}>
-                <div className={styles.feedTime}>
-                  <Clock size={12} /> {decision.time}
-                </div>
-                <div className={styles.feedAction}>
-                  <span className={styles.feedSymbol}>{decision.symbol}</span>
-                  <span className={styles.feedBadge}>{decision.action}</span>
-                </div>
-                <p className={styles.feedDetail}>{decision.detail}</p>
-              </div>
-            ))}
+
+          <div key="tools-3drisk" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move flex flex-col">
+            <div className="flex-grow w-full relative">
+              <RiskSurface3D />
+            </div>
           </div>
-        </motion.div>
+        </GridLayout>
       </div>
-
-      {/* ── Active Positions ────────────────────────────────────────────── */}
-      <motion.div
-        className={`${styles.panel} ${styles.positionsPanel}`}
-        variants={itemVariants}
-      >
-        <div className={styles.panelHeader}>
-          <h2 className={styles.panelTitle}>Active Positions</h2>
-          <button className={styles.outlineBtn}>View All History</button>
-        </div>
-        <div className={styles.tableWrapper}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>Symbol / Strategy</th>
-                <th>Avg Entry</th>
-                <th>Current Price</th>
-                <th>Trailing Stop</th>
-                <th className={styles.textRight}>Unrealized P&L</th>
-              </tr>
-            </thead>
-            <tbody>
-              {activePositions.map((pos, idx) => {
-                const isPositive = pos.pnl > 0;
-                return (
-                  <tr key={idx}>
-                    <td>
-                      <div className={styles.cellSymbol}>{pos.symbol}</div>
-                      <div className={styles.cellStrategy}>{pos.strategy}</div>
-                    </td>
-                    <td className={styles.cellMono}>
-                      ₹{pos.entry.toLocaleString()}
-                    </td>
-                    <td className={styles.cellMono}>
-                      ₹{pos.current.toLocaleString()}
-                    </td>
-                    <td className={styles.cellMono}>
-                      ₹{pos.stopLoss.toLocaleString()}
-                    </td>
-                    <td className={styles.textRight}>
-                      <div
-                        className={`${styles.cellPnl} ${styles.pnlGlow} ${isPositive ? styles.positive : styles.negative}`}
-                      >
-                        {isPositive ? "+" : ""}₹
-                        {Math.abs(pos.pnl).toLocaleString()} (
-                        {isPositive ? "+" : ""}
-                        {pos.pnlPct}%)
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </motion.div>
-    </motion.div>
+    </div>
   );
 }
