@@ -56,9 +56,15 @@ class ExecutionQualityAnalyzer:
         predicted = np.array([m.predicted_slippage_bps for m in self.metrics_history])
         shortfall = float(np.sum(slippages - predicted))
         
-        # In a full deployment, this correlates slippage sizes with market volatility regimes
-        # Mock correlation calculation
-        volatility_friction_corr = 0.45 
+        # Compute volatility-friction correlation from the data
+        if len(self.metrics_history) >= 10:
+            volatility_proxy = np.array([m.predicted_slippage_bps for m in self.metrics_history])
+            if np.std(slippages) > 0 and np.std(volatility_proxy) > 0:
+                volatility_friction_corr = float(np.corrcoef(slippages, volatility_proxy)[0, 1])
+            else:
+                volatility_friction_corr = 0.0
+        else:
+            volatility_friction_corr = 0.0  # Insufficient data for correlation
         
         return EQAReport(
             total_orders=len(self.metrics_history),

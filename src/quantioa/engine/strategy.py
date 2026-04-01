@@ -40,6 +40,36 @@ class AITradingStrategy:
         await self.sentiment_cache.connect()
         logger.info("AITradingStrategy initialized for %s", self.symbol)
 
+    async def _fetch_performance_metrics(self) -> dict[str, Any]:
+        """Fetch real performance metrics from Redis cache or return conservative defaults.
+
+        Attempts to read cached analytics for the symbol. If Redis is
+        unavailable or no data exists, returns conservative zero-baseline
+        defaults so the LangGraph workflow doesn't operate on fake stats.
+        """
+        try:
+            import redis.asyncio as aioredis
+            r = aioredis.from_url(settings.redis_url, decode_responses=True)
+            data = await r.hgetall(f"strategy_metrics:{self.symbol}")
+            await r.aclose()
+            if data:
+                return {
+                    "win_rate": float(data.get("win_rate", 0.5)),
+                    "sharpe_ratio": float(data.get("sharpe_ratio", 0.0)),
+                    "max_drawdown": float(data.get("max_drawdown", 0.0)),
+                    "total_trades": int(data.get("total_trades", 0)),
+                }
+        except Exception as e:
+            logger.debug("Could not fetch cached metrics for %s: %s", self.symbol, e)
+
+        # Conservative defaults — no inflated stats
+        return {
+            "win_rate": 0.5,
+            "sharpe_ratio": 0.0,
+            "max_drawdown": 0.0,
+            "total_trades": 0,
+        }
+
     async def on_tick(self, tick: Tick, indicators: dict[str, float], position: Position | None) -> dict[str, Any]:
         """Process a new market tick and generate a trading decision.
         
@@ -64,13 +94,7 @@ class AITradingStrategy:
                 "kelly_fraction": settings.default_kelly_fraction,
                 "min_confidence": settings.min_confidence_threshold,
             },
-            "recent_performance": {
-                # TODO: Fetch real performance metrics from Analytics Service
-                "win_rate": 0.55, 
-                "sharpe_ratio": 1.1,
-                "max_drawdown": 0.05,
-                "total_trades": 20
-            },
+            "recent_performance": await self._fetch_performance_metrics(),
             "retry_count": 0
         }
 
@@ -109,3 +133,4 @@ class AITradingStrategy:
                 "reasoning": f"Strategy Error: {e}",
                 "sentiment_score": 0.0
             }
+

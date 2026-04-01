@@ -8,26 +8,37 @@ import 'react-resizable/css/styles.css';
 import WhatIfSimulator from '../../components/dashboard/WhatIfSimulator';
 import BarReplay from '../../components/dashboard/BarReplay';
 import RiskSurface3D from '../../components/dashboard/RiskSurface3D';
+import EquityCurve from '../../components/dashboard/EquityCurve';
+import { api } from '../lib/api';
 
-// Mock KPI Components
+// KPI Card Component
 const KPICard = ({ title, value, change, isPositive }) => (
   <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 h-full flex flex-col justify-between">
     <h3 className="text-slate-400 text-sm font-medium">{title}</h3>
     <div className="flex items-end justify-between">
       <div className="text-3xl font-bold text-white">{value}</div>
-      <div className={`text-sm font-semibold flex items-center ${isPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
-        {isPositive ? '↑' : '↓'} {change}
-      </div>
+      {change !== undefined && (
+        <div className={`text-sm font-semibold flex items-center ${isPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
+          {isPositive ? '↑' : '↓'} {change}
+        </div>
+      )}
     </div>
   </div>
 );
 
 export default function DashboardPage() {
   const [mounted, setMounted] = useState(false);
+  const [metrics, setMetrics] = useState(null);
   
   useEffect(() => {
     const timer = setTimeout(() => setMounted(true), 0);
     return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    api.get('/risk/portfolio-metrics')
+      .then(setMetrics)
+      .catch((err) => console.error('Failed to fetch metrics', err));
   }, []);
 
   // Default Grid Layout
@@ -36,12 +47,19 @@ export default function DashboardPage() {
     { i: 'kpi-sortino', x: 3, y: 0, w: 3, h: 2 },
     { i: 'kpi-mdd', x: 6, y: 0, w: 3, h: 2 },
     { i: 'kpi-profit', x: 9, y: 0, w: 3, h: 2 },
-    { i: 'chart-equity', x: 0, y: 2, w: 8, h: 6 },
+    { i: 'chart-equity-curve', x: 0, y: 2, w: 4, h: 6 },
+    { i: 'chart-bar-replay', x: 4, y: 2, w: 4, h: 6 },
     { i: 'tools-whatif', x: 8, y: 2, w: 4, h: 6 },
     { i: 'tools-3drisk', x: 0, y: 8, w: 12, h: 6 },
   ];
 
   if (!mounted) return <div className="min-h-screen bg-[#050B14]" />;
+
+  // Derive KPI display values from API response (fallback to '—')
+  const sharpe = metrics?.sharpeRatio != null ? metrics.sharpeRatio.toFixed(2) : '—';
+  const sortino = metrics?.sortinoRatio != null ? metrics.sortinoRatio.toFixed(2) : '—';
+  const mdd = metrics?.maxDrawdown != null ? `${metrics.maxDrawdown.toFixed(1)}%` : '—';
+  const pf = metrics?.profitFactor != null ? metrics.profitFactor.toFixed(2) : '—';
 
   return (
     <div className="min-h-screen bg-[#050B14] p-8 text-white font-sans">
@@ -74,20 +92,24 @@ export default function DashboardPage() {
         >
           {/* KPI Row */}
           <div key="kpi-sharpe" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Sharpe Ratio" value="2.45" change="0.12" isPositive={true} />
+            <KPICard title="Sharpe Ratio" value={sharpe} change={metrics ? undefined : undefined} isPositive={metrics?.sharpeRatio > 0} />
           </div>
           <div key="kpi-sortino" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Sortino Ratio" value="3.12" change="0.45" isPositive={true} />
+            <KPICard title="Sortino Ratio" value={sortino} isPositive={metrics?.sortinoRatio > 0} />
           </div>
           <div key="kpi-mdd" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Max Drawdown" value="-4.2%" change="1.1%" isPositive={false} />
+            <KPICard title="Max Drawdown" value={mdd} isPositive={false} />
           </div>
           <div key="kpi-profit" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Profit Factor" value="1.85" change="0.05" isPositive={true} />
+            <KPICard title="Profit Factor" value={pf} isPositive={metrics?.profitFactor > 1} />
           </div>
 
           {/* Main Visualizations */}
-          <div key="chart-equity" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+          <div key="chart-equity-curve" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+            <EquityCurve />
+          </div>
+
+          <div key="chart-bar-replay" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
             <h3 className="text-slate-400 text-sm font-medium mb-4">Historical Replay & Traversal</h3>
             <div className="h-[calc(100%-2rem)] w-full">
               <BarReplay symbol="NIFTY50" />

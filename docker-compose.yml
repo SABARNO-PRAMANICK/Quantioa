@@ -47,7 +47,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - quantioa-net
+      - backend-net
 
   timescaledb:
     image: timescale/timescaledb:latest-pg16
@@ -67,7 +67,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - quantioa-net
+      - backend-net
 
   redis:
     image: redis:7-alpine
@@ -84,7 +84,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - quantioa-net
+      - backend-net
 
   zookeeper:
     image: confluentinc/cp-zookeeper:7.6.0
@@ -98,7 +98,7 @@ services:
     volumes:
       - zookeeper_data:/var/lib/zookeeper/data
     networks:
-      - quantioa-net
+      - backend-net
 
   kafka:
     image: confluentinc/cp-kafka:7.6.0
@@ -125,7 +125,7 @@ services:
       timeout: 10s
       retries: 5
     networks:
-      - quantioa-net
+      - backend-net
 
   # ─── Application Services ───────────────────────────────────────────────
 
@@ -143,6 +143,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -151,7 +157,8 @@ services:
       kafka:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - frontend-net
+      - backend-net
 
   auth-service:
     build:
@@ -167,13 +174,19 @@ services:
       SERVICE_MODULE: quantioa.services.auth.main
       REDIS_URL: redis://redis:6379/1
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - backend-net
 
   trading-engine:
     build:
@@ -201,7 +214,7 @@ services:
       kafka:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - backend-net
 
   data-service:
     build:
@@ -226,7 +239,7 @@ services:
       kafka:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - backend-net
 
   risk-service:
     build:
@@ -249,7 +262,7 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - backend-net
 
   ai-service:
     build:
@@ -269,7 +282,7 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - backend-net
 
   analytics-service:
     build:
@@ -291,7 +304,7 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - backend-net
 
   broker-service:
     build:
@@ -315,7 +328,7 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - quantioa-net
+      - backend-net
 
   # ─── Frontend ──────────────────────────────────────────────────────────
 
@@ -330,10 +343,16 @@ services:
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_API_URL: http://api-gateway:8000
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
     depends_on:
       - api-gateway
     networks:
-      - quantioa-net
+      - frontend-net
 
 # ─── Volumes ────────────────────────────────────────────────────────────────
 
@@ -352,6 +371,10 @@ volumes:
 # ─── Networks ───────────────────────────────────────────────────────────────
 
 networks:
-  quantioa-net:
+  frontend-net:
     driver: bridge
-    name: quantioa-network
+    name: quantioa-frontend
+  backend-net:
+    driver: bridge
+    name: quantioa-backend
+    internal: true  # No external internet access for backend services

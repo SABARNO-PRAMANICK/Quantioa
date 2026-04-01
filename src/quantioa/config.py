@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     jwt_access_token_expire_minutes: int = 60
     jwt_refresh_token_expire_days: int = 30
 
+    # --- Frontend ---
+    frontend_url: str = "http://localhost:3000"
+
     # --- Trading Defaults ---
     default_stop_loss_pct: float = 2.0
     default_kelly_fraction: float = 0.25

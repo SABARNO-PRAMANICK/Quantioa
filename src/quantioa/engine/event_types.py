@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from enum import Enum
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from quantioa.models.enums import TradeSide, OrderType, OrderStatus, ProductType, OrderValidity
 
@@ -33,18 +33,40 @@ class BaseEvent(BaseModel):
 
 
 class MarketEvent(BaseEvent):
-    """Encapsulates a market tick, quote, or bar update."""
+    """Encapsulates a market tick, quote, or bar update.
+
+    Supports both simple `price`-only construction (backward compatible)
+    and full OHLCV construction for historical backtesting.
+    """
 
     type: EventType = EventType.MARKET
     symbol: str
-    price: float
+    price: float = 0.0
+    open: float = 0.0
+    high: float = 0.0
+    low: float = 0.0
+    close: float = 0.0
     volume: float = 0.0
     bid: float | None = None
     ask: float | None = None
     bid_qty: int | None = None
     ask_qty: int | None = None
     is_historical: bool = False
-    
+
+    @model_validator(mode="after")
+    def _sync_price_and_ohlc(self) -> "MarketEvent":
+        """Auto-populate OHLC from price or vice-versa for backward compatibility."""
+        if self.close == 0.0 and self.price > 0.0:
+            # Legacy: only `price` was given → fill all OHLC from it
+            self.open = self.open or self.price
+            self.high = self.high or self.price
+            self.low = self.low or self.price
+            self.close = self.price
+        elif self.price == 0.0 and self.close > 0.0:
+            # New: full OHLC given but price not set → derive from close
+            self.price = self.close
+        return self
+
     @property
     def spread(self) -> float:
         if self.ask is not None and self.bid is not None:

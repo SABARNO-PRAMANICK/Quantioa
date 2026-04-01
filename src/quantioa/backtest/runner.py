@@ -23,7 +23,7 @@ class BacktestRunner:
         self.friction_model = FrictionModel(commission_model)
         self.metrics_calculator = MetricsCalculator()
 
-    async def run(self, source: DataSource, strategy_config: Dict[str, Any]) -> BacktestReport:
+    async def run(self, source: DataSource, strategy_config: Dict[str, Any], redis_url: str = None, user_id: str = "backtest_user") -> BacktestReport:
         """
         Executes a full backtest against the provided DataSource.
         """
@@ -33,11 +33,22 @@ class BacktestRunner:
         logger.info(f"Initializing Backtest {strategy_id} for {symbol} with ₹{self.capital}")
 
         # Instantiate unified Event-Driven Engine
+        from quantioa.backtest.strategy_config import StrategyConfig
+        from quantioa.backtest.strategy_factory import StrategyFactory
+        
+        config_model = StrategyConfig(**strategy_config)
+        strategy = StrategyFactory.create(
+            config_model,
+            redis_url=redis_url,
+            user_id=user_id
+        )
+
         loop = TradingLoop(
             broker=self.broker,
             capital=self.capital,
             symbol=symbol,
-            trade_quantity=strategy_config.get("trade_qty", 1)
+            trade_quantity=strategy_config.get("trade_qty", 1),
+            strategy=strategy
         )
 
         # Track equity curve over time
@@ -67,7 +78,7 @@ class BacktestRunner:
             s_daily_equity = s_equity
             
         # Extract trade results directly from the RiskFramework or Kelly engine
-        trades = loop.kelly.trade_history 
+        trades = list(loop.kelly._trades)
         
         # Calculate full Metrics scorecard
         metrics = self.metrics_calculator.compute(trades, s_daily_equity)

@@ -1,35 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Key, Plus, Eye, EyeOff, Copy, Trash2, CheckCircle,
   Clock, Shield,
 } from "lucide-react";
 import styles from "./page.module.css";
-
-// ── Mock Keys ────────────────────────────────────────────────────────────────
-
-const mockKeys = [
-  {
-    id: "k1",
-    name: "Production Bot",
-    key: "qtoa_live_a1b2c3d4e5f6g7h8i9j0k1l2m3n4",
-    type: "live",
-    permissions: ["read", "trade"],
-    createdAt: "Feb 12, 2026",
-    lastUsed: "2 min ago",
-  },
-  {
-    id: "k2",
-    name: "Test Bot",
-    key: "qtoa_test_x9y8w7v6u5t4s3r2q1p0o9n8m7l6",
-    type: "sandbox",
-    permissions: ["read"],
-    createdAt: "Jan 28, 2026",
-    lastUsed: "5 days ago",
-  },
-];
+import { api } from "../../lib/api";
 
 // ── Animation Variants ───────────────────────────────────────────────────────
 
@@ -44,15 +22,24 @@ const itemVariants = {
 };
 
 function maskKey(key) {
+  if (!key || key.length < 14) return key || "••••••••";
   return key.slice(0, 10) + "••••••••" + key.slice(-4);
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function ApiKeysPage() {
-  const [keys] = useState(mockKeys);
+  const [keys, setKeys] = useState([]);
   const [revealed, setRevealed] = useState({});
   const [copied, setCopied] = useState(null);
+
+  useEffect(() => {
+    api.get('/auth/api-keys')
+      .then((data) => {
+        if (Array.isArray(data)) setKeys(data);
+      })
+      .catch((err) => console.error('Failed to fetch API keys', err));
+  }, []);
 
   const toggleReveal = (id) => {
     setRevealed((prev) => ({ ...prev, [id]: !prev[id] }));

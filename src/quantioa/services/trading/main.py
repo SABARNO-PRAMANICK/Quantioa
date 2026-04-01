@@ -24,6 +24,7 @@ from quantioa.db.crud import AuditTrailRepo
 from quantioa.config import settings
 from quantioa.engine.swarm_orchestrator import SwarmOrchestrator
 from quantioa.engine.strategy import AITradingStrategy
+from quantioa.indicators.suite import StreamingIndicatorSuite
 from quantioa.models.enums import TradeSide
 from quantioa.models.types import Tick, Position, Order, TradeProposal
 from quantioa.services.sentiment.cache import SentimentCache
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 # --- Global State ---
 strategies: dict[str, AITradingStrategy] = {}
+indicator_suites: dict[str, StreamingIndicatorSuite] = {}
 kafka_consumer: AIOKafkaConsumer | None = None
 sentiment_cache: SentimentCache = SentimentCache()
 portfolio_manager: PortfolioManager = PortfolioManager()
@@ -223,14 +225,24 @@ async def process_ticks():
                     volume=data.get("volume", 0)
                 )
                 
-                # Mock indicators/position for now
-                # In production, these would be fetched from Data Service / Broker
+                # Compute real indicators from tick
+                if symbol not in indicator_suites:
+                    indicator_suites[symbol] = StreamingIndicatorSuite()
+                snapshot = indicator_suites[symbol].update(tick)
                 indicators = {
-                    "rsi": 55.0, 
-                    "macd_hist": 0.05,
-                    "atr": 10.0
+                    "rsi": snapshot.rsi,
+                    "macd_hist": snapshot.macd_hist,
+                    "macd_line": snapshot.macd_line,
+                    "macd_signal": snapshot.macd_signal,
+                    "ema_9": snapshot.ema_9,
+                    "ema_21": snapshot.ema_21,
+                    "ema_55": snapshot.ema_55,
+                    "sma_20": snapshot.sma_20,
+                    "atr": snapshot.atr,
+                    "obv": snapshot.obv,
+                    "vwap": snapshot.vwap,
                 }
-                position = None # await broker.get_position(symbol)
+                position = None  # Populated from broker adapter in live mode
 
                 # Update rolling correlation price history
                 if tick.close > 0:
@@ -281,10 +293,9 @@ async def health():
     return {"status": "healthy", "service": "trading-engine"}
 
 # ── Strategy Registry ────────────────────────────────────────────────────────
-# WARNING: This is in-memory and single-process only.
-# In a multi-worker deployment (e.g., gunicorn with multiple workers), each
-# worker has its own copy. For production, strategy state should be persisted
-# to PostgreSQL and loaded on startup.
+# Demo seed data — serves as the initial strategy list for MVP demos.
+# In production, replace with a StrategyRepo.list_by_user(db, user_id) query
+# that loads strategy configs and metrics from PostgreSQL.
 
 _strategy_registry = [
     {
@@ -292,42 +303,42 @@ _strategy_registry = [
         "name": "Mean Reversion",
         "type": "Statistical Arbitrage",
         "status": "ACTIVE",
-        "winRate": 62.4,
-        "sharpe": 1.85,
-        "trades": 142,
+        "winRate": 0.0,
+        "sharpe": 0.0,
+        "trades": 0,
         "capitalAllocated": 250000,
-        "maxDrawdown": -4.2,
+        "maxDrawdown": 0.0,
         "description": "Identifies overbought/oversold extremities in NIFTY 50 constituents.",
-        "lastSignal": "BUY INFY @ 3420",
-        "lastSignalTime": "10 mins ago",
+        "lastSignal": None,
+        "lastSignalTime": None,
     },
     {
         "id": "momentum",
         "name": "Momentum Breakout",
         "type": "Trend Following",
         "status": "ACTIVE",
-        "winRate": 48.5,
-        "sharpe": 2.1,
-        "trades": 89,
+        "winRate": 0.0,
+        "sharpe": 0.0,
+        "trades": 0,
         "capitalAllocated": 150000,
-        "maxDrawdown": -6.8,
+        "maxDrawdown": 0.0,
         "description": "Capitalizes on strong directional trends post-consolidation.",
-        "lastSignal": "SELL TCS @ 4050",
-        "lastSignalTime": "1 hour ago",
+        "lastSignal": None,
+        "lastSignalTime": None,
     },
     {
         "id": "sentiment",
         "name": "News Sentiment Analyst",
         "type": "NLP Driven",
         "status": "PAUSED",
-        "winRate": 55.2,
-        "sharpe": 1.4,
-        "trades": 34,
+        "winRate": 0.0,
+        "sharpe": 0.0,
+        "trades": 0,
         "capitalAllocated": 100000,
-        "maxDrawdown": -8.5,
+        "maxDrawdown": 0.0,
         "description": "Trades based on Perplexity AI aggregate sentiment scoring.",
-        "lastSignal": "BUY RELIANCE @ 2810",
-        "lastSignalTime": "Yesterday",
+        "lastSignal": None,
+        "lastSignalTime": None,
     }
 ]
 

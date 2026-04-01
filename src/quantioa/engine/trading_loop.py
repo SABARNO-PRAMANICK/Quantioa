@@ -53,6 +53,11 @@ from quantioa.services.sentiment.sentiment_weights import SentimentWeighter
 logger = logging.getLogger(__name__)
 
 
+def _sig_val(signal_field) -> str:
+    """Safely extract signal string from either an enum or a plain string."""
+    return signal_field.value if hasattr(signal_field, 'value') else str(signal_field)
+
+
 @dataclass
 class LoopStats:
     """Running statistics for the trading loop."""
@@ -124,11 +129,13 @@ class TradingLoop:
         atr_multiplier: float = 2.0,
         daily_loss_pct: float = 2.0,
         execution_manager: ExecutionManager | None = None,
+        strategy=None,
     ) -> None:
         self.broker = broker
         self.symbol = symbol
         self.capital = capital
         self.trade_qty = trade_quantity
+        self.strategy = strategy
 
         # Components
         self.indicators = StreamingIndicatorSuite()
@@ -225,7 +232,7 @@ class TradingLoop:
         result["signal"] = signal
 
         # 5. Skip if HOLD
-        if signal.signal.value == "HOLD":
+        if _sig_val(signal.signal) == "HOLD":
             return result
 
         # 6. Confirm trade
@@ -250,6 +257,9 @@ class TradingLoop:
 
     async def _generate_signal(self, ind: dict, tick: MarketEvent) -> SignalOutput:
         """Run all increments and generate combined signal."""
+        if self.strategy:
+            return await self.strategy.on_tick(tick, ind)
+            
         # OFI via synthetic order book from tick data
         bias = (tick.close - tick.open) / max(tick.high - tick.low, 0.01)
         order_book = generate_order_book(
@@ -318,7 +328,7 @@ class TradingLoop:
         Phase 6: Evaluates slippage, selects optimal execution strategy
         (MARKET/LIMIT/TWAP/VWAP), and records execution metrics.
         """
-        side = TradeSide.LONG if signal.signal.value == "BUY" else TradeSide.SHORT
+        side = TradeSide.LONG if _sig_val(signal.signal) == "BUY" else TradeSide.SHORT
         exec_start = time.perf_counter_ns()
 
         # Phase 6: Evaluate execution strategy via slippage prediction
@@ -463,11 +473,12 @@ class TradingLoop:
 
     def _should_exit(self, signal: SignalOutput) -> bool:
         """Check if signal suggests closing current position."""
-        if signal.signal.value == "HOLD":
+        sv = _sig_val(signal.signal)
+        if sv == "HOLD":
             return False
-        if self._position_side == "LONG" and signal.signal.value == "SELL":
+        if self._position_side == "LONG" and sv == "SELL":
             return signal.confidence > 0.4
-        if self._position_side == "SHORT" and signal.signal.value == "BUY":
+        if self._position_side == "SHORT" and sv == "BUY":
             return signal.confidence > 0.4
         return False
 
@@ -536,10 +547,10 @@ class TradingLoop:
         atr = ind_values["atr"] or fresh_tick.close * 0.01
 
         # Step 4: Validate AI intent still aligns with fresh signals
-        if signal.signal.value == "HOLD":
+        if _sig_val(signal.signal) == "HOLD":
             logger.info(
                 "AI wanted %s but fresh signals say HOLD — skipping.",
-                intent.signal.value,
+                _sig_val(intent.signal),
             )
             return {"action": "HOLD", "reason": "Fresh data contradicts AI intent"}
 

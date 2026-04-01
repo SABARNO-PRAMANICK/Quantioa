@@ -89,21 +89,33 @@ async def execute_deep_dive(
     logger.info("Worker-%d: starting deep-dive for %s (source=%s)", worker_id, symbol, task.source)
 
     # ── 1. Gather Redis tick history ────────────────────────────────────────
-    tick_candles = await _fetch_tick_history(redis_client, symbol, lookback_minutes=60)
+    if redis_client is not None:
+        tick_candles = await _fetch_tick_history(redis_client, symbol, lookback_minutes=60)
+    else:
+        tick_candles = []
 
     # ── 2. Fetch Mem0 trade memories ────────────────────────────────────────
-    memories = await memory.retrieve_symbol_history(
-        symbol=symbol,
-        user_id=user_id,
-        agent_id="pm",  # Workers read PM-stored trade history
-    )
-    memory_text = memory.format_for_prompt(memories)
+    if memory is not None:
+        memories = await memory.retrieve_symbol_history(
+            symbol=symbol,
+            user_id=user_id,
+            agent_id="pm",  # Workers read PM-stored trade history
+        )
+        memory_text = memory.format_for_prompt(memories)
+    else:
+        memory_text = "_No trade memory available (backtest mode)._"
 
     # ── 3. Fetch cached sentiment ────────────────────────────────────────────
-    sentiment_text = await _fetch_sentiment(redis_client, symbol)
+    if redis_client is not None:
+        sentiment_text = await _fetch_sentiment(redis_client, symbol)
+    else:
+        sentiment_text = "_Sentiment unavailable (backtest mode)._"
 
     # ── 4. Fetch morning briefing ────────────────────────────────────────────
-    briefing_text = await _fetch_morning_briefing(redis_client, user_id)
+    if redis_client is not None:
+        briefing_text = await _fetch_morning_briefing(redis_client, user_id)
+    else:
+        briefing_text = "_Morning briefing unavailable (backtest mode)._"
 
     # ── 5. Build context prompt ──────────────────────────────────────────────
     user_prompt = _build_user_prompt(

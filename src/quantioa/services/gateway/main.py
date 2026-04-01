@@ -186,9 +186,34 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in _cors_origins.split(",")],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Accept"],
 )
+
+
+# ─── Security Headers Middleware ──────────────────────────────────────────────
+
+
+from starlette.middleware.base import BaseHTTPMiddleware
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Add security headers to all responses to mitigate common web attacks."""
+
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-XSS-Protection"] = "0"  # Modern browsers: disabled, rely on CSP
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        # HSTS: only in production (requires HTTPS)
+        if os.getenv("ENV", "development") == "production":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
+
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ─── Service Registry ─────────────────────────────────────────────────────────
 # In Docker, these resolve via container names.
@@ -202,6 +227,7 @@ SERVICE_URLS: dict[str, str] = {
     "ai": os.getenv("AI_SERVICE_URL", "http://ai-service:8000"),
     "analytics": os.getenv("ANALYTICS_SERVICE_URL", "http://analytics-service:8000"),
     "broker": os.getenv("BROKER_SERVICE_URL", "http://broker-service:8000"),
+    "backtest": os.getenv("BACKTEST_SERVICE_URL", "http://backtest-service:8000"),
 }
 
 
@@ -376,12 +402,15 @@ async def _proxy(request: Request, service: str, path: str) -> Response:
     forward_headers["x-request-id"] = request_id
 
     try:
-        resp = await _http_client.request(
+        req = _http_client.build_request(
             method=request.method,
             url=target_url,
             content=body,
             headers=forward_headers,
         )
+        
+        # Use send with stream=True to support Server-Sent Events and large downloads
+        resp = await _http_client.send(req, stream=True)
 
         # Strip hop-by-hop headers from downstream response
         response_headers = {
@@ -390,8 +419,13 @@ async def _proxy(request: Request, service: str, path: str) -> Response:
         }
         response_headers["x-request-id"] = request_id
 
-        return Response(
-            content=resp.content,
+        async def stream_generator():
+            async for chunk in resp.aiter_bytes():
+                yield chunk
+
+        from starlette.responses import StreamingResponse
+        return StreamingResponse(
+            stream_generator(),
             status_code=resp.status_code,
             headers=response_headers,
             media_type=resp.headers.get("content-type"),

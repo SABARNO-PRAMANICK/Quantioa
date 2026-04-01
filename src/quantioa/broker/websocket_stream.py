@@ -5,6 +5,8 @@ import logging
 from typing import List, Callable, Awaitable
 
 from quantioa.engine.event_types import MarketEvent
+from quantioa.broker.proto.MarketDataFeed_pb2 import FeedResponse
+from google.protobuf.json_format import MessageToDict
 
 logger = logging.getLogger(__name__)
 
@@ -59,27 +61,89 @@ class WebSocketStreamer:
         """Background task receiving and decoding frames."""
         try:
             async for message in self.connection:
-                # Upstox returns protobuf binary. Here we mock json decoding for illustration.
-                # In production, this uses the upstox MarketData protobuf unmarshaler.
-                
                 try:
+                    # Attempt JSON decode first (for control messages)
                     data = json.loads(message)
+                except json.JSONDecodeError:
+                    # Protobuf binary frame from Upstox MarketDataFeed
+                    try:
+                        feed_response = FeedResponse()
+                        feed_response.ParseFromString(message)
+                        data = MessageToDict(feed_response, preserving_proto_field_name=True)
+                        
+                        # Data is structured like {"feeds": {"NSE_EQ|INE123": {"fullFeed": {"marketFF": {"ltpc": {"ltp": ...}}}}}}
+                        if "feeds" in data:
+                            for instrument_key, feed in data["feeds"].items():
+                                event = self._normalize_protobuf_feed(instrument_key, feed)
+                                if event:
+                                    for cb in self._callbacks:
+                                        asyncio.create_task(cb(event))
+                    except Exception as e:
+                        logger.warning(f"Failed to decode Protobuf frame: {e}")
+                        continue
+                else:
+                    # If it WAS JSON (e.g. initial connection success message)
                     event = self._normalize_payload(data)
                     if event:
-                        # Distribute to all attached Event Loop DataSources
                         for cb in self._callbacks:
                             asyncio.create_task(cb(event))
-                except json.JSONDecodeError:
-                    # Protobuf parsing would go here
-                    logger.debug("Received non-JSON binary frame")
-                    pass
+
         except websockets.exceptions.ConnectionClosed:
             logger.warning("WebSocket closed unexpectedly. Attempting reconnect...")
             self._running = False
-            # Trigger reconnect logic (jittered backoff)
+            asyncio.create_task(self._reconnect())
+
+    async def _reconnect(self):
+        """Exponential backoff reconnection."""
+        retries = 0
+        while not self._running and retries < 5:
+            await asyncio.sleep(2 ** retries)
+            try:
+                await self.connect()
+                # Tracking instrument_keys state would allow automatic resubscription here
+                break
+            except Exception:
+                retries += 1
+        if not self._running:
+            logger.error("Failed to reconnect after multiple attempts.")
+
+    def _normalize_protobuf_feed(self, instrument_key: str, feed: dict) -> MarketEvent | None:
+        """Translates Upstox protobuf dict to MarketEvent."""
+        try:
+            if "fullFeed" in feed and "marketFF" in feed["fullFeed"]:
+                ff = feed["fullFeed"]["marketFF"]
+                ltpc = ff.get("ltpc", {})
+                market_level = ff.get("marketLevel", {})
+                bids_asks = market_level.get("bidAskQuote", [])
+                
+                best_bid = 0.0
+                best_ask = 0.0
+                best_bid_qty = 0
+                best_ask_qty = 0
+                
+                if bids_asks and len(bids_asks) > 0:
+                    best_bid = float(bids_asks[0].get("bidP", 0))
+                    best_bid_qty = int(bids_asks[0].get("bidQ", 0))
+                    best_ask = float(bids_asks[0].get("askP", 0))
+                    best_ask_qty = int(bids_asks[0].get("askQ", 0))
+
+                return MarketEvent(
+                    timestamp=ff.get("ltpc", {}).get("ltt", 0) / 1000.0,
+                    symbol=instrument_key,
+                    price=float(ltpc.get("ltp", 0)),
+                    volume=int(ff.get("vtt", 0)),
+                    bid=best_bid,
+                    ask=best_ask,
+                    bid_qty=best_bid_qty,
+                    ask_qty=best_ask_qty,
+                    is_historical=False
+                )
+        except Exception as e:
+            logger.warning(f"Failed to normalize protobuf payload: {e}")
+            return None
 
     def _normalize_payload(self, raw: dict) -> MarketEvent | None:
-        """Translates broker-specific dictionaries to Quantioa standard events."""
+        """Translates basic JSON to Quantioa standard events (fallback)."""
         try:
             return MarketEvent(
                 timestamp=raw.get("timestamp_ms", 0) / 1000.0,
@@ -93,7 +157,7 @@ class WebSocketStreamer:
                 is_historical=False
             )
         except Exception as e:
-            logger.warning(f"Failed to normalize payload: {e}")
+            logger.warning(f"Failed to normalize JSON payload: {e}")
             return None
 
     async def close(self):

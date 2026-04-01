@@ -12,8 +12,11 @@ Handles:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import re
+import secrets
 import time
 import uuid
 from collections import defaultdict
@@ -63,6 +66,11 @@ async def _validate_config():
             "JWT_SECRET_KEY is not set. Set it in .env or environment variables."
         )
     if len(settings.jwt_secret_key) < 32:
+        if settings.env.value == "production":
+            raise RuntimeError(
+                f"JWT_SECRET_KEY is {len(settings.jwt_secret_key)} bytes — "
+                "must be >= 32 bytes in production. Generate with: openssl rand -base64 64"
+            )
         logger.warning(
             "JWT_SECRET_KEY is %d bytes — recommend >= 32 bytes for HS256",
             len(settings.jwt_secret_key),
@@ -98,6 +106,31 @@ def _record_failed_attempt(email: str) -> None:
 
 def _clear_attempts(email: str) -> None:
     _LOGIN_ATTEMPTS.pop(email, None)
+
+
+# ── Redirect Validation ──────────────────────────────────────────────────────
+
+_ALLOWED_REDIRECT_PREFIXES = ("/dashboard",)
+
+
+def _validate_redirect_path(return_to: str) -> str:
+    """Validate and sanitize the redirect path to prevent open redirect attacks.
+
+    Only allows paths starting with /dashboard. Strips any protocol://host prefix.
+    """
+    # Strip leading/trailing whitespace
+    return_to = return_to.strip()
+
+    # Block any absolute URLs (protocol://...) or protocol-relative (//...)
+    if "://" in return_to or return_to.startswith("//"):
+        logger.warning("Blocked suspicious redirect: %s", return_to[:100])
+        return "/dashboard/settings"
+
+    # Must start with an allowed prefix
+    if not any(return_to.startswith(prefix) for prefix in _ALLOWED_REDIRECT_PREFIXES):
+        return "/dashboard/settings"
+
+    return return_to
 
 # ── In-memory fallback store (used when PostgreSQL is unavailable) ────────────
 # Format: {email: {id, email, password_hash, role, full_name, created_at}}
@@ -171,6 +204,70 @@ class UserResponse(BaseModel):
     created_at: str
 
 
+# ── API Key Models ────────────────────────────────────────────────────────────
+
+_VALID_API_KEY_PERMISSIONS = frozenset({"read", "trade", "backtest", "admin"})
+_MAX_KEYS_PER_USER = 10
+_MAX_KEY_CREATIONS_PER_HOUR = 5
+_KEY_CREATION_WINDOW = 3600  # 1 hour
+_KEY_CREATION_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
+
+# In-memory API key storage: user_id → list of key records
+# Each record: {id, name, key_hash, key_prefix, key_suffix, type, permissions, created_at, last_used, active}
+_api_keys: dict[str, list[dict[str, Any]]] = {}
+
+
+def _hash_api_key(raw_key: str) -> str:
+    """SHA-256 hash an API key for secure storage."""
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def _validate_key_name(name: str) -> str:
+    """Validate and sanitize API key name."""
+    name = name.strip()
+    if not name or len(name) > 64:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Key name must be 1–64 characters",
+        )
+    if not re.match(r'^[a-zA-Z0-9 _\-]+$', name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Key name may only contain letters, numbers, spaces, hyphens, and underscores",
+        )
+    return name
+
+
+def _check_key_creation_rate(user_id: str) -> None:
+    """Rate-limit API key creation: max 5 per hour."""
+    now = time.time()
+    _KEY_CREATION_ATTEMPTS[user_id] = [
+        t for t in _KEY_CREATION_ATTEMPTS[user_id]
+        if now - t < _KEY_CREATION_WINDOW
+    ]
+    if len(_KEY_CREATION_ATTEMPTS[user_id]) >= _MAX_KEY_CREATIONS_PER_HOUR:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many API keys created. Try again in 1 hour.",
+        )
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str
+    type: str = "sandbox"  # "live" or "sandbox"
+    permissions: list[str] = ["read"]
+
+
+class ApiKeyResponse(BaseModel):
+    id: str
+    name: str
+    key: str  # masked for list, full for create
+    type: str
+    createdAt: str
+    lastUsed: str | None
+    permissions: list[str]
+
+
 # ── JWT Helpers ───────────────────────────────────────────────────────────────
 
 
@@ -187,6 +284,26 @@ def _create_jwt(
         "jti": str(uuid.uuid4()),
     }
     return jwt.encode(claims, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def _decode_jwt(token: str) -> dict[str, Any]:
+    """Decode and validate a JWT token."""
+    try:
+        return jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has expired",
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token",
+        )
 
 
 def _issue_tokens(user_id: str, email: str, role: str) -> TokenResponse:
@@ -586,7 +703,7 @@ async def upstox_callback(
         )
 
         return RedirectResponse(
-            url=f"http://localhost:3000{state_data['return_to']}?broker=upstox&status=success",
+            url=f"{settings.frontend_url}{_validate_redirect_path(state_data['return_to'])}?broker=upstox&status=success",
             status_code=307
         )
 
@@ -722,7 +839,7 @@ async def zerodha_callback(
         )
 
         return RedirectResponse(
-            url=f"http://localhost:3000{state_data['return_to']}?broker=zerodha&status=success",
+            url=f"{settings.frontend_url}{_validate_redirect_path(state_data['return_to'])}?broker=zerodha&status=success",
             status_code=307
         )
 
@@ -776,6 +893,141 @@ async def broker_token_status(
             }
 
     return result
+
+
+# ── API Keys ─────────────────────────────────────────────────────────────────
+
+
+@app.get("/api-keys")
+async def list_api_keys(user: dict = Depends(get_current_user)):
+    """List all API keys for the current user.
+
+    Keys are returned with masked values (first 10 + last 4 chars).
+    The raw key is never retrievable after creation.
+    """
+    user_id = user["sub"]
+    keys = _api_keys.get(user_id, [])
+
+    return [
+        ApiKeyResponse(
+            id=k["id"],
+            name=k["name"],
+            key=k["key_prefix"] + "••••••••" + k["key_suffix"],
+            type=k["type"],
+            createdAt=k["created_at"],
+            lastUsed=k.get("last_used"),
+            permissions=k["permissions"],
+        )
+        for k in keys
+        if k.get("active", True)
+    ]
+
+
+@app.post("/api-keys", status_code=status.HTTP_201_CREATED)
+async def create_api_key(
+    req: ApiKeyCreateRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Generate a new API key.
+
+    The raw key is returned ONCE in this response. Only its SHA-256 hash is stored.
+    """
+    user_id = user["sub"]
+
+    # Validate name
+    name = _validate_key_name(req.name)
+
+    # Validate type
+    key_type = req.type.lower()
+    if key_type not in ("live", "sandbox"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Key type must be 'live' or 'sandbox'",
+        )
+
+    # Validate permissions
+    invalid_perms = set(req.permissions) - _VALID_API_KEY_PERMISSIONS
+    if invalid_perms:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid permissions: {invalid_perms}. Allowed: {sorted(_VALID_API_KEY_PERMISSIONS)}",
+        )
+    if not req.permissions:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one permission is required",
+        )
+
+    # Check rate limit
+    _check_key_creation_rate(user_id)
+
+    # Check max keys
+    existing = [k for k in _api_keys.get(user_id, []) if k.get("active", True)]
+    if len(existing) >= _MAX_KEYS_PER_USER:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Maximum {_MAX_KEYS_PER_USER} active API keys per user",
+        )
+
+    # Generate key
+    prefix = "qk_live_" if key_type == "live" else "qk_sand_"
+    raw_key = prefix + secrets.token_urlsafe(32)
+    key_hash = _hash_api_key(raw_key)
+    key_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    record = {
+        "id": key_id,
+        "name": name,
+        "key_hash": key_hash,
+        "key_prefix": raw_key[:10],
+        "key_suffix": raw_key[-4:],
+        "type": key_type,
+        "permissions": list(req.permissions),
+        "created_at": now,
+        "last_used": None,
+        "active": True,
+    }
+
+    if user_id not in _api_keys:
+        _api_keys[user_id] = []
+    _api_keys[user_id].append(record)
+
+    # Record rate limit
+    _KEY_CREATION_ATTEMPTS[user_id].append(time.time())
+
+    logger.info("API key created: user=%s key_id=%s name=%s type=%s", user_id, key_id, name, key_type)
+
+    return ApiKeyResponse(
+        id=key_id,
+        name=name,
+        key=raw_key,  # Full key returned ONCE
+        type=key_type,
+        createdAt=now,
+        lastUsed=None,
+        permissions=list(req.permissions),
+    )
+
+
+@app.delete("/api-keys/{key_id}")
+async def revoke_api_key(
+    key_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """Revoke (soft-delete) an API key."""
+    user_id = user["sub"]
+    keys = _api_keys.get(user_id, [])
+
+    for k in keys:
+        if k["id"] == key_id and k.get("active", True):
+            k["active"] = False
+            logger.info("API key revoked: user=%s key_id=%s", user_id, key_id)
+            return {"status": "revoked", "key_id": key_id}
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="API key not found or already revoked",
+    )
 
 
 @app.delete("/broker/{broker_type}/disconnect")

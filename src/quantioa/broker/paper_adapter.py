@@ -117,9 +117,6 @@ class PaperTradingAdapter(BrokerAdapter):
             timestamp=time.time(),
         )
 
-    async def get_order_book(self, symbol: str) -> dict:
-        return {"bids": [], "asks": [], "symbol": symbol}
-
     async def place_order(self, order: Order) -> OrderResponse:
         """Simulate order fill at current market price."""
         symbol = order.symbol

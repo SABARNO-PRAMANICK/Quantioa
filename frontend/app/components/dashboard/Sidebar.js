@@ -1,6 +1,6 @@
 "use client";
 
-import { Home, Layers, PieChart, Settings, LogOut, Code, Activity, ShieldAlert } from "lucide-react";
+import { Home, Layers, PieChart, Settings, LogOut, Code, Activity, ShieldAlert, MonitorPlay } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import styles from "../../dashboard/layout.module.css";
@@ -8,6 +8,7 @@ import { motion } from "framer-motion";
 
 const navItems = [
   { icon: Home, label: "Dashboard", href: "/dashboard" },
+  { icon: MonitorPlay, label: "Live AI Demo", href: "/dashboard/demo" },
   { icon: PieChart, label: "Positions", href: "/dashboard/positions" },
   { icon: Layers, label: "Strategies", href: "/dashboard/strategies" },
   { icon: ShieldAlert, label: "Risk Limits", href: "/dashboard/risk" },

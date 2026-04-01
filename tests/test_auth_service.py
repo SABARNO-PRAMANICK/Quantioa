@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from quantioa.config import settings
 from quantioa.services.auth.main import (
     _LOGIN_ATTEMPTS,
+    _KEY_CREATION_ATTEMPTS,
+    _api_keys,
     _create_jwt,
     _decode_jwt,
     _issue_tokens,
@@ -32,17 +34,21 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def clear_users():
-    """Clear user store and rate limit state before each test."""
+    """Clear user store, rate limit state, and API keys before each test."""
     _users.clear()
     _LOGIN_ATTEMPTS.clear()
+    _api_keys.clear()
+    _KEY_CREATION_ATTEMPTS.clear()
     yield
     _users.clear()
     _LOGIN_ATTEMPTS.clear()
+    _api_keys.clear()
+    _KEY_CREATION_ATTEMPTS.clear()
 
 
 def _register_and_login(email: str = "test@example.com", password: str = "securepass123"):
     """Helper: register + login, return tokens."""
-    client.post("/register", json={"email": email, "password": password})
+    client.post("/register", json={"email": email, "password": password, "first_name": "Test", "last_name": "User"})
     resp = client.post("/login", json={"email": email, "password": password})
     return resp.json()
 
@@ -64,6 +70,8 @@ def test_register_success():
     resp = client.post("/register", json={
         "email": "user@example.com",
         "password": "securepass123",
+        "first_name": "Test",
+        "last_name": "User",
     })
     assert resp.status_code == 201
     data = resp.json()
@@ -74,25 +82,25 @@ def test_register_success():
 
 
 def test_register_duplicate_email():
-    client.post("/register", json={"email": "dup@test.com", "password": "password123"})
-    resp = client.post("/register", json={"email": "dup@test.com", "password": "password456"})
+    client.post("/register", json={"email": "dup@test.com", "password": "password123", "first_name": "Dup", "last_name": "Test"})
+    resp = client.post("/register", json={"email": "dup@test.com", "password": "password456", "first_name": "Dup", "last_name": "Test"})
     assert resp.status_code == 409
     assert "already registered" in resp.json()["detail"]
 
 
 def test_register_short_password():
-    resp = client.post("/register", json={"email": "new@test.com", "password": "short"})
+    resp = client.post("/register", json={"email": "new@test.com", "password": "short", "first_name": "Short", "last_name": "Pass"})
     assert resp.status_code == 400
     assert "8 characters" in resp.json()["detail"]
 
 
 def test_register_invalid_email():
-    resp = client.post("/register", json={"email": "not-an-email", "password": "password123"})
+    resp = client.post("/register", json={"email": "not-an-email", "password": "password123", "first_name": "Bad", "last_name": "Email"})
     assert resp.status_code == 422  # Pydantic validation
 
 
 def test_register_password_is_hashed():
-    client.post("/register", json={"email": "hash@test.com", "password": "securepass123"})
+    client.post("/register", json={"email": "hash@test.com", "password": "securepass123", "first_name": "Hash", "last_name": "Test"})
     user = _users["hash@test.com"]
     # Password should be bcrypt-hashed, not plaintext
     assert user["password_hash"] != "securepass123"
@@ -103,7 +111,7 @@ def test_register_password_is_hashed():
 
 
 def test_login_success():
-    client.post("/register", json={"email": "login@test.com", "password": "password123"})
+    client.post("/register", json={"email": "login@test.com", "password": "password123", "first_name": "Login", "last_name": "Test"})
     resp = client.post("/login", json={"email": "login@test.com", "password": "password123"})
     assert resp.status_code == 200
     data = resp.json()
@@ -114,7 +122,7 @@ def test_login_success():
 
 
 def test_login_wrong_password():
-    client.post("/register", json={"email": "wrong@test.com", "password": "password123"})
+    client.post("/register", json={"email": "wrong@test.com", "password": "password123", "first_name": "Wrong", "last_name": "Pass"})
     resp = client.post("/login", json={"email": "wrong@test.com", "password": "wrongpass"})
     assert resp.status_code == 401
     assert "Invalid email or password" in resp.json()["detail"]
@@ -225,10 +233,9 @@ def test_upstox_authorize_with_jwt():
         "/oauth/upstox/authorize",
         headers={"Authorization": f"Bearer {tokens['access_token']}"},
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "authorization_url" in data
-    assert "upstox.com" in data["authorization_url"]
+    # Returns 400 because no broker credentials are configured in the DB
+    assert resp.status_code == 400
+    assert "not configured" in resp.json()["detail"]
 
 
 # ── Zerodha OAuth Authorize (requires JWT) ───────────────────────────────────
@@ -245,10 +252,9 @@ def test_zerodha_authorize_with_jwt():
         "/oauth/zerodha/authorize",
         headers={"Authorization": f"Bearer {tokens['access_token']}"},
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "authorization_url" in data
-    assert "zerodha" in data["authorization_url"]
+    # Returns 400 because no broker credentials are configured in the DB
+    assert resp.status_code == 400
+    assert "not configured" in resp.json()["detail"]
 
 
 # ── Broker Status (requires JWT) ─────────────────────────────────────────────
@@ -270,7 +276,7 @@ def test_broker_status_no_tokens():
 
 
 def test_login_rate_limit_blocks_after_5_attempts():
-    client.post("/register", json={"email": "rate@test.com", "password": "password123"})
+    client.post("/register", json={"email": "rate@test.com", "password": "password123", "first_name": "Rate", "last_name": "Limit"})
     # Make 5 failed login attempts
     for _ in range(5):
         client.post("/login", json={"email": "rate@test.com", "password": "wrongpass"})
@@ -281,7 +287,7 @@ def test_login_rate_limit_blocks_after_5_attempts():
 
 
 def test_successful_login_clears_rate_limit():
-    client.post("/register", json={"email": "clear@test.com", "password": "password123"})
+    client.post("/register", json={"email": "clear@test.com", "password": "password123", "first_name": "Clear", "last_name": "Test"})
     # 3 failed attempts
     for _ in range(3):
         client.post("/login", json={"email": "clear@test.com", "password": "wrongpass"})
@@ -305,3 +311,120 @@ def test_cors_headers_present():
         },
     )
     assert resp.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+
+# ── API Keys ─────────────────────────────────────────────────────────────────
+
+
+def test_api_keys_list_empty():
+    tokens = _register_and_login()
+    resp = client.get("/api-keys", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+def test_api_keys_create():
+    tokens = _register_and_login()
+    resp = client.post(
+        "/api-keys",
+        json={"name": "Test Key", "type": "sandbox", "permissions": ["read", "backtest"]},
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["name"] == "Test Key"
+    assert data["type"] == "sandbox"
+    assert data["key"].startswith("qk_sand_")
+    assert len(data["key"]) > 20  # Full key returned
+    assert "read" in data["permissions"]
+    assert "backtest" in data["permissions"]
+
+
+def test_api_keys_list_after_create():
+    tokens = _register_and_login()
+    client.post(
+        "/api-keys",
+        json={"name": "My Key", "type": "live", "permissions": ["read"]},
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    resp = client.get("/api-keys", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert resp.status_code == 200
+    keys = resp.json()
+    assert len(keys) == 1
+    # Key should be masked (not the raw key)
+    assert "••••••••" in keys[0]["key"]
+    assert keys[0]["name"] == "My Key"
+
+
+def test_api_keys_revoke():
+    tokens = _register_and_login()
+    create_resp = client.post(
+        "/api-keys",
+        json={"name": "Temp Key", "type": "sandbox", "permissions": ["read"]},
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    key_id = create_resp.json()["id"]
+    # Revoke
+    resp = client.delete(f"/api-keys/{key_id}", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "revoked"
+    # List should be empty after revoke
+    list_resp = client.get("/api-keys", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert list_resp.json() == []
+
+
+def test_api_keys_revoke_nonexistent():
+    tokens = _register_and_login()
+    resp = client.delete("/api-keys/fake-id", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert resp.status_code == 404
+
+
+def test_api_keys_requires_auth():
+    resp = client.get("/api-keys")
+    assert resp.status_code == 422  # Missing Authorization header
+
+
+def test_api_keys_invalid_name():
+    tokens = _register_and_login()
+    # Name with special characters
+    resp = client.post(
+        "/api-keys",
+        json={"name": "<script>alert(1)</script>", "type": "sandbox", "permissions": ["read"]},
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    assert resp.status_code == 400
+    assert "letters, numbers" in resp.json()["detail"]
+
+
+def test_api_keys_invalid_type():
+    tokens = _register_and_login()
+    resp = client.post(
+        "/api-keys",
+        json={"name": "Bad Type", "type": "evil", "permissions": ["read"]},
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    assert resp.status_code == 400
+    assert "live" in resp.json()["detail"]
+
+
+def test_api_keys_invalid_permissions():
+    tokens = _register_and_login()
+    resp = client.post(
+        "/api-keys",
+        json={"name": "Bad Perms", "type": "sandbox", "permissions": ["read", "drop_database"]},
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    assert resp.status_code == 400
+    assert "Invalid permissions" in resp.json()["detail"]
+
+
+def test_api_keys_live_prefix():
+    tokens = _register_and_login()
+    resp = client.post(
+        "/api-keys",
+        json={"name": "Live Key", "type": "live", "permissions": ["trade"]},
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["key"].startswith("qk_live_")
+

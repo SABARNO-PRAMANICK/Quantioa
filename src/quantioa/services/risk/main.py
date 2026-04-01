@@ -33,11 +33,11 @@ async def health():
 async def get_risk_metrics(user: dict[str, Any] = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Get current portfolio risk metrics."""
     now = datetime.now(timezone.utc)
-    # Fetch snapshots for the last 7 days to find the latest
+    # Fetch snapshots for the last 90 days for analytics
     snapshots = await PerformanceSnapshotRepo.get_range(
         db, 
         user_id=user["sub"], 
-        start_date=now - timedelta(days=7), 
+        start_date=now - timedelta(days=90), 
         end_date=now
     )
     
@@ -47,7 +47,10 @@ async def get_risk_metrics(user: dict[str, Any] = Depends(get_current_user), db:
             "dailyPnl": 0.0,
             "winRate": 0.0,
             "activeStrategies": 0,
-            "maxDrawdown": 0.0
+            "maxDrawdown": 0.0,
+            "sharpeRatio": 0.0,
+            "sortinoRatio": 0.0,
+            "profitFactor": 0.0,
         }
     
     latest = snapshots[-1]
@@ -57,13 +60,61 @@ async def get_risk_metrics(user: dict[str, Any] = Depends(get_current_user), db:
     if latest.strategy_breakdown:
         active_strats = len([k for k, v in latest.strategy_breakdown.items() if v.get("active", False)])
 
+    # Compute Sharpe / Sortino from daily equity returns
+    sharpe_ratio = 0.0
+    sortino_ratio = 0.0
+    profit_factor = 0.0
+
+    if len(snapshots) >= 5:
+        import numpy as np
+        equities = [float(s.equity) for s in snapshots]
+        returns = np.diff(equities) / np.array(equities[:-1])
+        returns = returns[np.isfinite(returns)]
+
+        if len(returns) > 1 and np.std(returns) > 0:
+            risk_free = 0.065 / 252  # Indian T-Bill daily
+            sharpe_ratio = round(float((np.mean(returns) - risk_free) / np.std(returns) * np.sqrt(252)), 2)
+
+            downside = returns[returns < 0]
+            if len(downside) > 0 and np.std(downside) > 0:
+                sortino_ratio = round(float((np.mean(returns) - risk_free) / np.std(downside) * np.sqrt(252)), 2)
+
+        # Profit Factor from daily PnL
+        gains = sum(float(s.total_pnl) for s in snapshots if float(s.total_pnl) > 0)
+        losses = abs(sum(float(s.total_pnl) for s in snapshots if float(s.total_pnl) < 0))
+        if losses > 0:
+            profit_factor = round(gains / losses, 2)
+
     return {
         "netLiquidity": float(latest.equity),
         "dailyPnl": float(latest.total_pnl),
-        "winRate": float(latest.win_rate) * 100, # DB stores 0.5 for 50%
+        "winRate": float(latest.win_rate) * 100,
         "activeStrategies": active_strats,
-        "maxDrawdown": float(latest.drawdown_pct) * 100
+        "maxDrawdown": float(latest.drawdown_pct) * 100,
+        "sharpeRatio": sharpe_ratio,
+        "sortinoRatio": sortino_ratio,
+        "profitFactor": profit_factor,
     }
+
+
+@app.get("/equity-curve")
+async def get_equity_curve(user: dict[str, Any] = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Return daily equity snapshots for the dashboard chart."""
+    now = datetime.now(timezone.utc)
+    snapshots = await PerformanceSnapshotRepo.get_range(
+        db,
+        user_id=user["sub"],
+        start_date=now - timedelta(days=365),
+        end_date=now,
+    )
+    return [
+        {
+            "date": s.snapshot_date.strftime("%Y-%m-%d"),
+            "equity": float(s.equity),
+            "drawdown": round(float(s.drawdown_pct) * 100, 2),
+        }
+        for s in snapshots
+    ]
 
 
 @app.get("/positions")

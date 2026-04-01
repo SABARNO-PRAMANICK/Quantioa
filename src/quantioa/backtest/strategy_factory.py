@@ -17,7 +17,7 @@ class StrategyBase(ABC):
         self.config = config
         
     @abstractmethod
-    def on_tick(self, tick: MarketEvent, indicators: dict) -> SignalOutput:
+    async def on_tick(self, tick: MarketEvent, indicators: dict) -> SignalOutput:
         """Process incoming market data and generate hypothetical signals."""
         pass
 
@@ -32,7 +32,7 @@ class IndicatorCrossStrategy(StrategyBase):
         self.rsi_overbought = params.get("rsi_overbought", 70)
         self.min_confidence = params.get("min_confidence", 0.5)
 
-    def on_tick(self, tick: MarketEvent, indicators: dict) -> SignalOutput:
+    async def on_tick(self, tick: MarketEvent, indicators: dict) -> SignalOutput:
         fast_ma = indicators.get(f"ema_{self.fast_ma_period}", 0)
         slow_ma = indicators.get(f"ema_{self.slow_ma_period}", 0)
         rsi = indicators.get("rsi", 50)
@@ -48,7 +48,7 @@ class IndicatorCrossStrategy(StrategyBase):
             confidence = self.min_confidence + (rsi/100) * 0.2
             
         return SignalOutput(
-            signal=TradeSide.LONG if signal_val == "BUY" else (TradeSide.SHORT if signal_val == "SELL" else "HOLD"), # Note: signal_gen expects TradeSignal enum string wrapper internally. Assuming TradingLoop maps it properly.
+            signal=TradeSide.LONG if signal_val == "BUY" else (TradeSide.SHORT if signal_val == "SELL" else "HOLD"),
             confidence=min(confidence, 1.0),
             strength=0.8,
             reasoning=f"MACross F:{fast_ma:.2f}>S:{slow_ma:.2f}"
@@ -56,9 +56,36 @@ class IndicatorCrossStrategy(StrategyBase):
 
 
 class BreakoutStrategy(StrategyBase):
-    def on_tick(self, tick: MarketEvent, indicators: dict) -> SignalOutput:
-        # Implementation for breakout...
-        return SignalOutput(signal="HOLD", confidence=0.0, strength=0.0, reasoning="")
+    """Keltner channel breakout strategy.
+    
+    Goes LONG when close breaks above upper Keltner band,
+    SHORT when below lower Keltner band.
+    """
+    def __init__(self, config: StrategyConfig):
+        super().__init__(config)
+        params = self.config.entry_logic.params
+        self.min_confidence = params.get("min_confidence", 0.6)
+
+    async def on_tick(self, tick: MarketEvent, indicators: dict) -> SignalOutput:
+        keltner_upper = indicators.get("keltner_upper", 0)
+        keltner_lower = indicators.get("keltner_lower", 0)
+        close = indicators.get("close", 0)
+        rsi = indicators.get("rsi", 50)
+
+        if close > keltner_upper and keltner_upper > 0:
+            confidence = min(self.min_confidence + (close - keltner_upper) / keltner_upper * 10, 1.0)
+            return SignalOutput(
+                signal=TradeSide.LONG, confidence=confidence, strength=0.8,
+                reasoning=f"Breakout above Keltner upper {keltner_upper:.2f}, RSI={rsi:.1f}"
+            )
+        elif close < keltner_lower and keltner_lower > 0:
+            confidence = min(self.min_confidence + (keltner_lower - close) / keltner_lower * 10, 1.0)
+            return SignalOutput(
+                signal=TradeSide.SHORT, confidence=confidence, strength=0.8,
+                reasoning=f"Breakdown below Keltner lower {keltner_lower:.2f}, RSI={rsi:.1f}"
+            )
+
+        return SignalOutput(signal="HOLD", confidence=0.0, strength=0.0, reasoning="No breakout detected")
 
 
 class StrategyFactory:
@@ -66,13 +93,16 @@ class StrategyFactory:
     Reads a StrategyConfig JSON model and dynamically wires the correct algorithms.
     """
     @classmethod
-    def create(cls, config: StrategyConfig) -> StrategyBase:
+    def create(cls, config: StrategyConfig, **kwargs) -> StrategyBase:
         logic_type = config.entry_logic.type
         
         if logic_type == LogicType.INDICATOR_CROSS:
             return IndicatorCrossStrategy(config)
         elif logic_type == LogicType.BREAKOUT:
             return BreakoutStrategy(config)
+        elif logic_type == LogicType.AI_SIGNAL:
+            from quantioa.backtest.ai_strategy import AISignalStrategy
+            return AISignalStrategy(config, **kwargs)
         else:
             logger.warning(f"Unimplemented logic type {logic_type}. Falling back to Base.")
             return IndicatorCrossStrategy(config)
