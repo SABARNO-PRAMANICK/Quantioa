@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 from quantioa.backtest.runner import BacktestRunner
 from quantioa.broker.paper_adapter import PaperTradingAdapter
-from quantioa.engine.historical_source import HistoricalDataSource
+from quantioa.engine.historical_source import HistoricalDataSource  # real CSV/Parquet loader
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,7 +36,7 @@ BASE_CONFIG = {
     "timeframe": "3m",  # Explicitly 3 minutes matching live config
     "capital_allocation_pct": 100.0,
     "entry_logic": {
-        "type": "ai_enhanced_momentum",
+        "type": "indicator_cross",
         "params": {
             "rsi_oversold": 30,
             "rsi_overbought": 70,
