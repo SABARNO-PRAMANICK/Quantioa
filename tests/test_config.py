@@ -43,7 +43,7 @@ class TestTierLimits:
 class TestSettingsDefaults:
     def test_default_ai_model(self):
         s = Settings()
-        assert s.ai_model == "moonshotai/kimi-k2.5"
+        assert s.ai_model == "google/gemini-3.1-flash-lite-preview"
 
     def test_default_perplexity_model(self):
         s = Settings()
