@@ -36,11 +36,15 @@ class HistoricalDataSource(DataSource):
         symbol: str,
         timestamp_col: str = "timestamp",
         date_format: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
     ):
         self.file_path = file_path
         self.symbol = symbol
         self.timestamp_col = timestamp_col
         self.date_format = date_format
+        self.start_date = start_date
+        self.end_date = end_date
         self._df: pd.DataFrame | None = None
 
     def _load(self) -> pd.DataFrame:
@@ -76,6 +80,20 @@ class HistoricalDataSource(DataSource):
             # No timestamp column — use row index as sequential timestamps
             logger.warning("No timestamp column found; using row index as timestamp.")
             df["_ts_epoch"] = range(len(df))
+
+        # Filter by date if provided
+        if self.start_date and "_ts_epoch" in df.columns:
+            start_dt = pd.to_datetime(self.start_date)
+            start_epoch = start_dt.timestamp()
+            df = df[df["_ts_epoch"] >= start_epoch]
+            
+        if self.end_date and "_ts_epoch" in df.columns:
+            end_dt = pd.to_datetime(self.end_date)
+            # Add 23:59:59 to the end date if it's just a YYYY-MM-DD
+            if " " not in self.end_date and "T" not in self.end_date:
+                end_dt += pd.Timedelta(days=1, seconds=-1)
+            end_epoch = end_dt.timestamp()
+            df = df[df["_ts_epoch"] <= end_epoch]
 
         logger.info(
             "Loaded %d rows from %s for %s", len(df), self.file_path, self.symbol

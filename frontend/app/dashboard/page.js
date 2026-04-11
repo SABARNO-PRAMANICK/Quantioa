@@ -1,15 +1,55 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import GridLayout from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 
-import WhatIfSimulator from '../../components/dashboard/WhatIfSimulator';
-import BarReplay from '../../components/dashboard/BarReplay';
-import RiskSurface3D from '../../components/dashboard/RiskSurface3D';
-import EquityCurve from '../../components/dashboard/EquityCurve';
 import { api } from '../lib/api';
+
+// ── Error Boundary for individual widgets ────────────────────────────────────
+class WidgetErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex items-center justify-center h-full w-full text-slate-500 text-sm font-mono">
+          <div className="text-center">
+            <div className="text-2xl mb-2">⚠️</div>
+            <div>{this.props.fallbackLabel || 'Widget failed to load'}</div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// ── Lazy-load heavy viz components so they don't crash the initial render ────
+import dynamic from 'next/dynamic';
+
+const EquityCurve = dynamic(() => import('../../components/dashboard/EquityCurve'), {
+  ssr: false,
+  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+});
+const BarReplay = dynamic(() => import('../../components/dashboard/BarReplay'), {
+  ssr: false,
+  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+});
+const WhatIfSimulator = dynamic(() => import('../../components/dashboard/WhatIfSimulator'), {
+  ssr: false,
+  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+});
+const RiskSurface3D = dynamic(() => import('../../components/dashboard/RiskSurface3D'), {
+  ssr: false,
+  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+});
 
 // KPI Card Component
 const KPICard = ({ title, value, change, isPositive }) => (
@@ -29,11 +69,30 @@ const KPICard = ({ title, value, change, isPositive }) => (
 export default function DashboardPage() {
   const [mounted, setMounted] = useState(false);
   const [metrics, setMetrics] = useState(null);
-  
-  useEffect(() => {
-    const timer = setTimeout(() => setMounted(true), 0);
-    return () => clearTimeout(timer);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const containerRef = useRef(null);
+
+  // Measure container width dynamically to prevent GridLayout -1 dimension crash
+  const measureWidth = useCallback(() => {
+    if (containerRef.current) {
+      const w = containerRef.current.offsetWidth;
+      if (w > 0) setContainerWidth(w);
+    }
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setMounted(true);
+      // Measure after mount + a frame so layout has settled
+      requestAnimationFrame(measureWidth);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [measureWidth]);
+
+  useEffect(() => {
+    window.addEventListener('resize', measureWidth);
+    return () => window.removeEventListener('resize', measureWidth);
+  }, [measureWidth]);
 
   useEffect(() => {
     api.get('/risk/portfolio-metrics')
@@ -80,55 +139,67 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="layout-container">
-        <GridLayout
-          className="layout"
-          layout={layout}
-          cols={12}
-          rowHeight={80}
-          width={1600}
-          draggableHandle=".drag-handle"
-          margin={[24, 24]}
-        >
-          {/* KPI Row */}
-          <div key="kpi-sharpe" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Sharpe Ratio" value={sharpe} change={metrics ? undefined : undefined} isPositive={metrics?.sharpeRatio > 0} />
-          </div>
-          <div key="kpi-sortino" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Sortino Ratio" value={sortino} isPositive={metrics?.sortinoRatio > 0} />
-          </div>
-          <div key="kpi-mdd" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Max Drawdown" value={mdd} isPositive={false} />
-          </div>
-          <div key="kpi-profit" className="rounded-xl overflow-hidden cursor-move drag-handle">
-            <KPICard title="Profit Factor" value={pf} isPositive={metrics?.profitFactor > 1} />
-          </div>
-
-          {/* Main Visualizations */}
-          <div key="chart-equity-curve" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
-            <EquityCurve />
-          </div>
-
-          <div key="chart-bar-replay" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
-            <h3 className="text-slate-400 text-sm font-medium mb-4">Historical Replay & Traversal</h3>
-            <div className="h-[calc(100%-2rem)] w-full">
-              <BarReplay symbol="NIFTY50" />
+      <div className="layout-container" ref={containerRef}>
+        {containerWidth > 0 ? (
+          <GridLayout
+            className="layout"
+            layout={layout}
+            cols={12}
+            rowHeight={80}
+            width={containerWidth}
+            draggableHandle=".drag-handle"
+            margin={[24, 24]}
+          >
+            {/* KPI Row */}
+            <div key="kpi-sharpe" className="rounded-xl overflow-hidden cursor-move drag-handle">
+              <KPICard title="Sharpe Ratio" value={sharpe} change={metrics ? undefined : undefined} isPositive={metrics?.sharpeRatio > 0} />
             </div>
-          </div>
-
-          <div key="tools-whatif" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
-            <h3 className="text-slate-400 text-sm font-medium mb-4">What-If Scenario Simulator</h3>
-            <div className="h-[calc(100%-2rem)] w-full">
-              <WhatIfSimulator baseSharpe={2.45} baseReturn={18.5} baseDD={4.2} />
+            <div key="kpi-sortino" className="rounded-xl overflow-hidden cursor-move drag-handle">
+              <KPICard title="Sortino Ratio" value={sortino} isPositive={metrics?.sortinoRatio > 0} />
             </div>
-          </div>
-
-          <div key="tools-3drisk" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move flex flex-col">
-            <div className="flex-grow w-full relative">
-              <RiskSurface3D />
+            <div key="kpi-mdd" className="rounded-xl overflow-hidden cursor-move drag-handle">
+              <KPICard title="Max Drawdown" value={mdd} isPositive={false} />
             </div>
-          </div>
-        </GridLayout>
+            <div key="kpi-profit" className="rounded-xl overflow-hidden cursor-move drag-handle">
+              <KPICard title="Profit Factor" value={pf} isPositive={metrics?.profitFactor > 1} />
+            </div>
+
+            {/* Main Visualizations */}
+            <div key="chart-equity-curve" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+              <WidgetErrorBoundary fallbackLabel="Equity Curve unavailable">
+                <EquityCurve />
+              </WidgetErrorBoundary>
+            </div>
+
+            <div key="chart-bar-replay" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+              <h3 className="text-slate-400 text-sm font-medium mb-4">Historical Replay & Traversal</h3>
+              <div className="h-[calc(100%-2rem)] w-full">
+                <WidgetErrorBoundary fallbackLabel="Bar Replay unavailable">
+                  <BarReplay symbol="NIFTY50" />
+                </WidgetErrorBoundary>
+              </div>
+            </div>
+
+            <div key="tools-whatif" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+              <h3 className="text-slate-400 text-sm font-medium mb-4">What-If Scenario Simulator</h3>
+              <div className="h-[calc(100%-2rem)] w-full">
+                <WidgetErrorBoundary fallbackLabel="What-If Simulator unavailable">
+                  <WhatIfSimulator baseSharpe={2.45} baseReturn={18.5} baseDD={4.2} />
+                </WidgetErrorBoundary>
+              </div>
+            </div>
+
+            <div key="tools-3drisk" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move flex flex-col">
+              <div className="flex-grow w-full relative">
+                <WidgetErrorBoundary fallbackLabel="3D Risk Surface unavailable">
+                  <RiskSurface3D />
+                </WidgetErrorBoundary>
+              </div>
+            </div>
+          </GridLayout>
+        ) : (
+          <div className="animate-pulse text-slate-500 text-center py-20">Loading dashboard layout…</div>
+        )}
       </div>
     </div>
   );

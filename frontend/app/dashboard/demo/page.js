@@ -11,7 +11,10 @@ export default function LiveDemoPage() {
   const [aiLogs, setAiLogs] = useState([]);
   const [trades, setTrades] = useState([]);
   const [metrics, setMetrics] = useState({ return: 0, maxDD: 0, trades: 0 });
-  const [capital, setCapital] = useState(10000000); // 1Cr initial
+  const [capitalInput, setCapitalInput] = useState(10000000);
+  const [activeCapital, setActiveCapital] = useState(10000000); // Set when stream starts
+  const [timeframe, setTimeframe] = useState("3m");
+  const [duration, setDuration] = useState("1M");
   const currentPeakRef = useRef(10000000);
   
   const eventSourceRef = useRef(null);
@@ -32,8 +35,14 @@ export default function LiveDemoPage() {
     setTrades([]);
     setStatus("Running");
 
+    let startDate = "2024-01-01";
+    let endDate = "2024-12-31";
+    if (duration === "1M") endDate = "2024-01-31";
+    if (duration === "3M") endDate = "2024-03-31";
+    if (duration === "6M") endDate = "2024-06-30";
+
     const token = getToken();
-    const url = `http://localhost:8000/api/v1/backtest/stream?token=${token}`;
+    const url = `http://localhost:8000/api/v1/backtest/stream?token=${token}&timeframe=${timeframe}&capital=${capitalInput}&start_date=${startDate}&end_date=${endDate}`;
     
     const es = new EventSource(url);
     eventSourceRef.current = es;
@@ -51,8 +60,9 @@ export default function LiveDemoPage() {
 
     es.addEventListener("config", (e) => {
       const parsed = JSON.parse(e.data);
-      setCapital(parsed.capital);
-      setAiLogs(prev => [...prev, { time: new Date().toLocaleTimeString(), level: "info", msg: `Loaded configuration for ${parsed.symbol}` }]);
+      setActiveCapital(parsed.capital);
+      currentPeakRef.current = parsed.capital;
+      setAiLogs(prev => [...prev, { time: new Date().toLocaleTimeString(), level: "info", msg: `Loaded configuration for ${parsed.symbol} with Capital ₹${parsed.capital.toLocaleString()}` }]);
     });
 
     es.addEventListener("tick", (e) => {
@@ -62,7 +72,7 @@ export default function LiveDemoPage() {
       
       // Update basic scorecard live
       setMetrics(prev => {
-        const ret = ((parsed.equity - capital) / capital) * 100;
+        const ret = ((parsed.equity - activeCapital) / activeCapital) * 100;
         
         // Proper Peak-to-Trough Drawdown
         if (parsed.equity > currentPeakRef.current) {
@@ -113,6 +123,42 @@ export default function LiveDemoPage() {
           <p className={styles.subtitle}>Streaming LangGraph Intelligence & Trade Execution via Server-Sent Events</p>
         </div>
         <div className={styles.controls}>
+          <div className={styles.inputGroup}>
+            <label className={styles.inputLabel}>Capital (₹)</label>
+            <input 
+              type="number" 
+              className={styles.inputField} 
+              value={capitalInput} 
+              onChange={(e) => setCapitalInput(e.target.value ? Number(e.target.value) : "")}
+              disabled={status === "Running"}
+            />
+          </div>
+          <div className={styles.inputGroup}>
+            <label className={styles.inputLabel}>Interval</label>
+            <select 
+              className={styles.select} 
+              value={timeframe} 
+              onChange={(e) => setTimeframe(e.target.value)}
+              disabled={status === "Running"}
+            >
+              <option value="1m">1-Minute</option>
+              <option value="3m">3-Minute</option>
+            </select>
+          </div>
+          <div className={styles.inputGroup}>
+            <label className={styles.inputLabel}>Duration</label>
+            <select 
+              className={styles.select} 
+              value={duration} 
+              onChange={(e) => setDuration(e.target.value)}
+              disabled={status === "Running"}
+            >
+              <option value="1M">1 Month (Fast Demo)</option>
+              <option value="3M">3 Months (Quarterly)</option>
+              <option value="6M">6 Months (Half-Year)</option>
+              <option value="12M">12 Months (Full Year)</option>
+            </select>
+          </div>
           {status === "Running" ? (
             <button className={`${styles.btn} ${styles.btnDanger}`} onClick={stopSimulation}>Halt Simulation</button>
           ) : (
@@ -134,7 +180,7 @@ export default function LiveDemoPage() {
         </div>
         <div className={styles.card}>
           <div className={styles.cardHeader}>Live Capital</div>
-          <div className={styles.cardValue}>₹{(capital * (1 + metrics.return / 100)).toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
+          <div className={styles.cardValue}>₹{(activeCapital * (1 + metrics.return / 100)).toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
         </div>
          <div className={styles.card}>
           <div className={styles.cardHeader}>Max Drawdown (Capital Preservation)</div>

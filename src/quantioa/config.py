@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     ai_model: str = "moonshotai/kimi-k2.5"
     perplexity_model: str = "perplexity/sonar-pro"
 
+    # --- Native Fallback APIs ---
+    gemini_api_key: str = ""
+    groq_api_key: str = ""
+
     # --- Database ---
     postgres_url: str = "postgresql://quantioa:quantioa_dev_pass@localhost:5432/quantioa"
 

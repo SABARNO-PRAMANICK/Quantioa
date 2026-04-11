@@ -52,21 +52,20 @@ def _format_sse(event_type: str, data: dict) -> str:
     return f"event: {event_type}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
-def _find_data_file(data_dir: str = "data") -> str | None:
+def _find_data_file(data_dir: str = "data", timeframe: str = "3m") -> str | None:
     """Search for the best available historical data file.
     
     Priority:
-      1. data/upstox/*_3m_*.csv  (Upstox 3-minute candles)
-      2. data/upstox/*_1m_*.csv  (Upstox 1-minute candles)
-      3. data/upstox/*.csv       (any Upstox CSV)
-      4. data/nifty50/*.csv      (bundled sample data)
+      1. data/upstox/*_{timeframe}_*.csv
+      2. data/upstox/*.csv       (any Upstox CSV)
+      3. data/nifty50/*.csv      (bundled sample data)
     """
     base = Path(data_dir)
     
-    # Priority 1: 3-minute upstox data (matches production interval)
+    # Priority 1: Specified timeframe upstox data
     upstox_dir = base / "upstox"
     if upstox_dir.exists():
-        for pattern in ["*_3m_*.csv", "*_1m_*.csv", "*.csv"]:
+        for pattern in [f"*_{timeframe}_*.csv", "*.csv"]:
             files = sorted(upstox_dir.glob(pattern))
             if files:
                 return str(files[-1])
@@ -85,15 +84,18 @@ def _find_data_file(data_dir: str = "data") -> str | None:
 async def stream_backtest(
     capital: float = Query(default=10_000_000.0, description="Initial capital in INR"),
     symbol: str = Query(default="NIFTY50", description="Symbol to backtest"),
+    timeframe: str = Query(default="3m", description="Timeframe for the backtest"),
+    start_date: str | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
+    end_date: str | None = Query(default=None, description="End date (YYYY-MM-DD)"),
     throttle_ms: int = Query(default=50, ge=10, le=500, description="Delay between events in ms"),
 ):
     """Stream a live backtest via Server-Sent Events.
     
     Runs the full TradingLoop (indicators → signals → risk → execution)
-    against historical data. When the 3-minute hard fallback triggers,
+    against historical data. When the periodic AI fallback triggers,
     it invokes the real LangGraph multi-agent workflow (OpenRouter LLM).
     """
-    data_path = _find_data_file()
+    data_path = _find_data_file(timeframe=timeframe)
     if not data_path:
         raise HTTPException(
             status_code=400,
@@ -110,7 +112,12 @@ async def stream_backtest(
         # ── Phase 1: Initialization ──────────────────────────────────
         yield _format_sse("status", {"message": "Connecting to backtest engine..."})
 
-        source = HistoricalDataSource(file_path=data_path, symbol=symbol)
+        source = HistoricalDataSource(
+            file_path=data_path, 
+            symbol=symbol, 
+            start_date=start_date, 
+            end_date=end_date
+        )
         broker = PaperTradingAdapter(initial_capital=capital)
 
         # Mount the real LangGraph AI workflow
@@ -149,9 +156,10 @@ async def stream_backtest(
         })
 
         # ── Phase 2: Tick-by-tick processing ─────────────────────────
-        minutes_since_last_ai = 0
+        ticks_since_last_ai = 0
         tick_count = 0
         peak_equity = capital
+        fallback_ticks = 3 if timeframe == "1m" else 1
 
         async for event in source.get_events():
             tick_count += 1
@@ -190,9 +198,9 @@ async def stream_backtest(
                     should_invoke_ai = True
                     trigger_reason = f"Indicator signal detected: {sig_val} (conf={signal.confidence:.2f})"
 
-            # 3-minute hard fallback
-            minutes_since_last_ai += 1
-            if minutes_since_last_ai >= 3 and not should_invoke_ai:
+            # Periodic Portfolio Manager Sync (every 3 minutes)
+            ticks_since_last_ai += 1
+            if ticks_since_last_ai >= fallback_ticks and not should_invoke_ai:
                 should_invoke_ai = True
                 trigger_reason = "3-Minute Portfolio Manager Sync"
 
@@ -266,7 +274,7 @@ async def stream_backtest(
                         "message": f"AI error: {e}. Continuing with technical filters.",
                     })
 
-                minutes_since_last_ai = 0
+                ticks_since_last_ai = 0
 
             elif should_invoke_ai and ai_graph is None:
                 # No AI available — just log the fallback
@@ -274,7 +282,7 @@ async def stream_backtest(
                     "level": "ai_decision",
                     "message": f"[Fallback] Technical filter only: {trigger_reason}",
                 })
-                minutes_since_last_ai = 0
+                ticks_since_last_ai = 0
 
             # ── Trade Notifications ──────────────────────────────────
             action = result.get("action", "HOLD")

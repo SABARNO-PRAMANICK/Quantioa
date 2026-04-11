@@ -15,6 +15,7 @@ import json
 import logging
 import sys
 import os
+import argparse
 from pathlib import Path
 
 # Add visual ANSI codes for the demo
@@ -44,8 +45,12 @@ logger = logging.getLogger("pitch_demo")
 
 
 async def main():
+    parser = argparse.ArgumentParser(description="Live Investor Pitch Backtest")
+    parser.add_argument("--timeframe", type=str, default="3m", choices=["1m", "3m"], help="Timeframe (1m or 3m)")
+    args = parser.parse_args()
+
     print(f"\n{BOLD}======================================================{RESET}")
-    print(f"{BOLD}  QUANTIOA LIVE INVESTOR DEMO: 1-WEEK AI BACKTEST{RESET}")
+    print(f"{BOLD}  QUANTIOA LIVE INVESTOR DEMO: 1-WEEK AI BACKTEST ({args.timeframe.upper()}){RESET}")
     print(f"{BOLD}======================================================{RESET}\n")
 
     from quantioa.engine.historical_source import HistoricalDataSource
@@ -55,11 +60,11 @@ async def main():
     # ── 1. Historical Data Source ──
     # Look for any downloaded 1-week data file in the data/upstox dir
     upstox_dir = Path("data/upstox")
-    data_files = list(upstox_dir.glob("*_3m_*.csv")) if upstox_dir.exists() else []
+    data_files = list(upstox_dir.glob(f"*_{args.timeframe}_*.csv")) if upstox_dir.exists() else []
     
     if not data_files:
-        logger.error(f"No 3-minute data files found in {upstox_dir}")
-        logger.error("Please run fetch_upstox_history.py for a 7-day period first.")
+        logger.error(f"No {args.timeframe} data files found in {upstox_dir}")
+        logger.error("Please run fetch_upstox_history.py first.")
         sys.exit(1)
         
     data_path = str(data_files[-1])  # pick the most recent
@@ -68,7 +73,7 @@ async def main():
         file_path=data_path,
         symbol="NIFTY50",
     )
-    logger.info(f"Loaded high-resolution 3-minute data: {data_path}")
+    logger.info(f"Loaded high-resolution {args.timeframe} data: {data_path}")
 
     # ── 2. Paper Broker ──
     broker = PaperTradingAdapter(initial_capital=10_000_000.0) # ₹1Cr live capital
@@ -79,10 +84,10 @@ async def main():
         "strategy_id": "demo-ai-momentum",
         "version": "1.0.0",
         "symbol": "NIFTY50",
-        "timeframe": "3m",  # Exactly matches live system
+        "timeframe": args.timeframe,  # Dynamically set based on CLI arg
         "capital_allocation_pct": 100.0,
         "entry_logic": {
-            "type": "ai_enhanced_momentum",
+            "type": "ai_signal",
             "params": {
                 "rsi_oversold": 30,
                 "rsi_overbought": 70,
