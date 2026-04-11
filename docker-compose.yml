@@ -122,7 +122,7 @@ services:
     healthcheck:
       test: [ "CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:29092" ]
       interval: 15s
-      timeout: 10s
+      timeout: 40s
       retries: 5
     networks:
       - backend-net
@@ -179,6 +179,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      - /home/quantioa/.quantioa
     mem_limit: 512m
     depends_on:
       postgres:
@@ -330,6 +331,36 @@ services:
     networks:
       - backend-net
 
+  backtest-service:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+    container_name: quantioa-backtest
+    restart: unless-stopped
+    ports:
+      - "8008:8000"
+    env_file: .env
+    environment:
+      SERVICE_NAME: backtest-service
+      SERVICE_MODULE: quantioa.services.backtest.main
+      REDIS_URL: redis://redis:6379/8
+      POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      AI_MODEL: ${AI_MODEL}
+      PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - backend-net
+
   # ─── Frontend ──────────────────────────────────────────────────────────
 
   frontend:
@@ -377,4 +408,3 @@ networks:
   backend-net:
     driver: bridge
     name: quantioa-backend
-    internal: true  # No external internet access for backend services
