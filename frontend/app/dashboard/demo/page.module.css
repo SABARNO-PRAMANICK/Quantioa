@@ -1,264 +1,370 @@
+/* ── Base layout ─────────────────────────────────────────────────────────── */
 .container {
-  padding: 1.5rem;
+  padding: 1.25rem 1.5rem;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
-  height: calc(100vh - 80px); /* Fill dashboard without scrolling body */
+  gap: 1rem;
+  height: calc(100vh - 64px);
   overflow: hidden;
+  background: #080810;
 }
 
+/* ── Header ──────────────────────────────────────────────────────────────── */
 .header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  padding-bottom: 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 0.75rem;
+  flex-shrink: 0;
 }
 
 .title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  margin: 0 0 0.5rem 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0 0 0.25rem;
   color: #fff;
+  letter-spacing: -0.3px;
 }
 
 .subtitle {
-  color: #a0a0a0;
-  font-size: 0.9rem;
+  color: #555;
+  font-size: 0.8rem;
   margin: 0;
+  letter-spacing: 0.3px;
 }
 
+/* ── Controls ────────────────────────────────────────────────────────────── */
 .controls {
   display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.btn {
-  padding: 0.6rem 1.2rem;
-  border-radius: 6px;
-  font-weight: 500;
-  cursor: pointer;
-  border: none;
-  transition: all 0.2s;
-}
-
-.btnPrimary {
-  background-color: #00f2fe;
-  color: #000;
-}
-
-.btnPrimary:hover {
-  background-color: #4facfe;
-}
-
-.btnDanger {
-  background-color: #ef4444;
-  color: #fff;
-}
-
-.btnDanger:hover {
-  background-color: #dc2626;
-}
-
-.badge {
-  padding: 0.4rem 0.8rem;
-  border-radius: 20px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.statusIdle { background: rgba(160, 160, 160, 0.2); color: #a0a0a0; }
-.statusRunning { background: rgba(0, 242, 254, 0.2); color: #00f2fe; animation: pulse 2s infinite; }
-.statusComplete { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
-.statusStopped, .statusError { background: rgba(239, 68, 68, 0.2); color: #ef4444; }
-
-@keyframes pulse {
-  0% { box-shadow: 0 0 0 0 rgba(0, 242, 254, 0.4); }
-  70% { box-shadow: 0 0 0 10px rgba(0, 242, 254, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(0, 242, 254, 0); }
+  align-items: flex-end;
+  gap: 0.75rem;
 }
 
 .inputGroup {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.2rem;
 }
 
 .inputLabel {
-  color: #a0a0a0;
-  font-size: 0.75rem;
+  color: #555;
+  font-size: 0.68rem;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.8px;
 }
 
 .inputField {
-  padding: 0.6rem 1rem;
+  padding: 0.5rem 0.75rem;
   border-radius: 6px;
-  background: rgba(20, 20, 20, 0.8);
+  background: rgba(255, 255, 255, 0.04);
   color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 500;
   outline: none;
-  transition: all 0.2s;
-  width: 140px;
+  transition: border-color 0.2s;
+  width: 130px;
 }
 
-.inputField:hover {
-  border-color: rgba(0, 242, 254, 0.5);
-}
-
-.inputField:focus {
-  border-color: #00f2fe;
-}
-
-.inputField:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+.inputField:focus,
+.inputField:hover { border-color: rgba(0, 242, 254, 0.5); }
+.inputField:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .select {
-  padding: 0.6rem 1rem;
+  padding: 0.5rem 0.75rem;
   border-radius: 6px;
-  background: rgba(20, 20, 20, 0.8);
+  background: rgba(255, 255, 255, 0.04);
   color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   font-family: inherit;
-  font-size: 0.9rem;
-  font-weight: 500;
+  font-size: 0.88rem;
   cursor: pointer;
   outline: none;
-  transition: all 0.2s;
+  transition: border-color 0.2s;
 }
 
-.select:hover {
-  border-color: rgba(0, 242, 254, 0.5);
+.select:focus,
+.select:hover { border-color: rgba(0, 242, 254, 0.5); }
+.select:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.btn {
+  padding: 0.5rem 1.1rem;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  border: none;
+  transition: all 0.18s;
+  white-space: nowrap;
 }
 
-.select:focus {
-  border-color: #00f2fe;
+.btnPrimary { background: linear-gradient(135deg, #00f2fe, #4facfe); color: #000; }
+.btnPrimary:hover { filter: brightness(1.15); transform: translateY(-1px); }
+
+.btnDanger { background: #ef4444; color: #fff; }
+.btnDanger:hover { background: #dc2626; }
+
+.badge {
+  padding: 0.3rem 0.7rem;
+  border-radius: 20px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
 }
 
-.select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.statusIdle    { background: rgba(255,255,255,0.06); color: #555; }
+.statusRunning { background: rgba(0,242,254,0.12);  color: #00f2fe; animation: pulse 2s infinite; }
+.statusComplete{ background: rgba(74,222,128,0.12); color: #4ade80; }
+.statusStopped,
+.statusError   { background: rgba(239,68,68,0.12);  color: #ef4444; }
+
+@keyframes pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(0,242,254,0.4); }
+  70%  { box-shadow: 0 0 0 8px rgba(0,242,254,0); }
+  100% { box-shadow: 0 0 0 0 rgba(0,242,254,0); }
 }
 
-.grid {
+/* ── KPI Cards row ───────────────────────────────────────────────────────── */
+.kpiRow {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  grid-template-rows: auto 1fr;
-  gap: 1.5rem;
-  flex: 1;
-  min-height: 0;
+  gap: 0.75rem;
+  flex-shrink: 0;
 }
 
 .card {
-  background: rgba(20, 20, 20, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  padding: 1.2rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 1rem 1.2rem;
   backdrop-filter: blur(10px);
 }
 
 .cardHeader {
-  color: #a0a0a0;
-  font-size: 0.85rem;
+  color: #555;
+  font-size: 0.72rem;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 0.5rem;
+  letter-spacing: 0.8px;
+  margin-bottom: 0.4rem;
 }
 
 .cardValue {
   font-size: 1.75rem;
-  font-weight: 600;
+  font-weight: 700;
   color: #fff;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+  margin-bottom: 0.3rem;
+}
+
+.cardSub {
+  font-size: 0.72rem;
+  color: #444;
 }
 
 .textGreen { color: #4ade80; }
-.textRed { color: #ef4444; }
+.textRed   { color: #ef4444; }
 
-.panel {
-  background: #0f0f11;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  display: flex;
-  flex-direction: column;
+/* ── Main grid — 3 equal columns, single row, FIXED height ──────────────── */
+.mainGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 0.75rem;
+  flex: 1;
+  min-height: 0;           /* critical: lets flex child shrink below content size */
   overflow: hidden;
 }
 
-.chartPanel {
-  grid-column: span 2;
-  padding: 1rem;
+.panel {
+  background: #0c0c14;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
 }
 
-.chartPanel h2 {
-  font-size: 1rem;
-  color: #a0a0a0;
-  margin: 0 0 1rem 0;
+/* ── Panel header shared ─────────────────────────────────────────────────── */
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: rgba(255,255,255,0.02);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #ccc;
+  flex-shrink: 0;
+}
+
+.panelMeta {
+  font-size: 0.72rem;
+  color: #444;
+  font-weight: 400;
+  font-family: 'Courier New', monospace;
+}
+
+/* ── Equity chart panel ──────────────────────────────────────────────────── */
+.chartPanel {
+  padding: 0.5rem;
 }
 
 .chartWrapper {
   flex: 1;
   min-height: 0;
+  padding: 0.5rem 0.25rem 0.25rem;
 }
 
+.emptyChart {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #333;
+  font-size: 0.85rem;
+}
+
+/* ── Custom recharts tooltip ─────────────────────────────────────────────── */
+.tooltip {
+  background: #1a1a24;
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+
+.tooltipTime   { color: #555; font-size: 0.72rem; margin-bottom: 0.2rem; }
+.tooltipEquity { color: #00f2fe; font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ── AI Terminal ─────────────────────────────────────────────────────────── */
 .terminalPanel {
-  grid-column: span 2;
   font-family: 'Courier New', Courier, monospace;
 }
 
 .terminalHeader {
-  background: #1a1a1c;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #0e0e18;
   padding: 0.6rem 1rem;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid #1a1a28;
   color: #00f2fe;
-  font-size: 0.9rem;
-  font-weight: bold;
+  font-size: 0.88rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.terminalMeta {
+  color: #333;
+  font-size: 0.72rem;
+  font-weight: 400;
 }
 
 .terminalBody {
   flex: 1;
-  padding: 1rem;
+  padding: 0.75rem;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  background: #000;
+  gap: 0.2rem;
+  background: #06060e;
 }
 
-.terminalBody::-webkit-scrollbar {
-  width: 8px;
-}
-
-.terminalBody::-webkit-scrollbar-thumb {
-  background: #333;
-  border-radius: 4px;
-}
+.terminalBody::-webkit-scrollbar        { width: 6px; }
+.terminalBody::-webkit-scrollbar-thumb  { background: #1e1e2e; border-radius: 3px; }
+.terminalBody::-webkit-scrollbar-track  { background: transparent; }
 
 .logRow {
-  font-size: 0.85rem;
-  line-height: 1.4;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  display: flex;
+  gap: 0.5rem;
   word-break: break-word;
 }
 
-.logTime {
-  color: #666;
-  margin-right: 0.8rem;
+.logTime { color: #333; flex-shrink: 0; }
+.logMsg  { color: #555; }
+
+/* Log level colours */
+.log_info       .logMsg { color: #666; }
+.log_warn       .logMsg { color: #ef4444; }
+.log_ai_trigger .logMsg { color: #eab308; font-weight: 600; }
+.log_ai_thought .logMsg { color: #a855f7; font-style: italic; }
+.log_ai_decision .logMsg { color: #00f2fe; font-weight: 700; }
+.log_Analyze    .logMsg { color: #38bdf8; }
+.log_Reasoning  .logMsg { color: #a855f7; }
+
+/* ── Trade Feed ──────────────────────────────────────────────────────────── */
+.tradePanel {
 }
 
-.logMsg {
-  color: #ccc;
+.tradeBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  background: #06060e;
 }
 
-/* AI Logs Highlighting */
-.loginfo .logMsg { color: #a0a0a0; }
-.logai_trigger .logMsg { color: #eab308; font-weight: bold; } /* Yellow for trigger */
-.logai_thought .logMsg { color: #a855f7; font-style: italic; } /* Purple for thinking */
-.logai_decision .logMsg { color: #00f2fe; font-weight: bold; } /* Cyan for decision */
-.logwarn .logMsg { color: #ef4444; }
+.tradeBody::-webkit-scrollbar        { width: 6px; }
+.tradeBody::-webkit-scrollbar-thumb  { background: #1e1e2e; border-radius: 3px; }
+
+.emptyState {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #2a2a3a;
+  font-size: 0.82rem;
+}
+
+.tradeRow {
+  display: grid;
+  grid-template-columns: 50px 50px 1fr 1fr;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.35rem 0.6rem;
+  border-radius: 5px;
+  font-size: 0.78rem;
+  font-family: 'Courier New', monospace;
+  border-left: 3px solid transparent;
+}
+
+.tradeWin  { background: rgba(74,222,128,0.06); border-color: #4ade80; }
+.tradeLoss { background: rgba(239,68,68,0.06);  border-color: #ef4444; }
+
+.tradeAction { color: #555; font-size: 0.68rem; }
+.tradeSide   { font-weight: 600; color: #aaa; }
+.tradePrice  { color: #ccc; font-variant-numeric: tabular-nums; }
+.tradePnl    { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.tradeWin  .tradePnl { color: #4ade80; }
+.tradeLoss .tradePnl { color: #ef4444; }
+
+/* ── Investor Scorecard ──────────────────────────────────────────────────── */
+.scorecardPanel {
+}
+
+.scorecardBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.75rem;
+  background: #06060e;
+}
+
+.scorecardRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  font-size: 0.82rem;
+}
+
+.scorecardLabel { color: #555; }
+.scorecardValue { color: #ccc; font-weight: 600; font-variant-numeric: tabular-nums; }

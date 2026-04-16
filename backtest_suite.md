@@ -95,3 +95,19 @@ Once the services map successfully, open your browser to [http://localhost:3000]
 > 3. **The Sentiment Matrix:** Show the real-time integrations with Perplexity AI. Prove that the dashboard is caching live macroeconomic data to filter out "fat-tail" market events before placing trades.
 
 ---
+
+## 🛠️ Phase 4: Live Demo Troubleshooting
+
+If you encounter issues while preparing the live streaming presentation:
+
+**1. "Zero Executions" or Instant Completion Bug:**
+If the live UI simulation says "DEMO COMPLETE" immediately with exactly 0 executions and 0% return, the backend's timezone filtering mechanism dropped your data slice. This is fixed in the Python codebase, but you **MUST rebuild** the backend container to apply the fix:
+```bash
+sudo docker compose up -d --build backtest-service api-gateway
+```
+
+**2. Invisible or Microscopic Profits:**
+If the UI processes thousands of candles but displays a Return of only `0.01%`, the system is defaulting the margin to 1 share (instead of 1 lot of futures). Use the updated `backtest-service` container as per the command above; it dynamically sizes the position using `5x` conservative margin sizing based on the capital entered in the UI.
+
+**3. "os error 13" or Turbopack Crashes:**
+Do not manually run `npm run dev` in an external HDD. Cross-device caching issues will trigger permissions errors. Always use Docker to avoid this.

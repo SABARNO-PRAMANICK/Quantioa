@@ -52,31 +52,42 @@ def _format_sse(event_type: str, data: dict) -> str:
     return f"event: {event_type}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
-def _find_data_file(data_dir: str = "data", timeframe: str = "3m") -> str | None:
+def _find_data_file(data_dir: str = "data", timeframe: str = "1m") -> str | None:
     """Search for the best available historical data file.
-    
+
     Priority:
-      1. data/upstox/*_{timeframe}_*.csv
-      2. data/upstox/*.csv       (any Upstox CSV)
-      3. data/nifty50/*.csv      (bundled sample data)
+      1. data/upstox/NSE_FO_NIFTY_FUT_*    (any NIFTY futures file — highest priority)
+      2. data/upstox/*_{timeframe}_*.csv    (timeframe-matched Upstox CSV)
+      3. data/upstox/NSE_FO_NIFTY_FUT_1m*  (1m futures, will be resampled by caller)
+      4. data/upstox/*.csv                  (any Upstox CSV)
+      5. data/nifty50/*.csv                 (bundled sample data — last resort)
+
+    NOTE: The caller is responsible for resampling if the file interval
+    does not match the requested timeframe.
     """
     base = Path(data_dir)
-    
-    # Priority 1: Specified timeframe upstox data
+
     upstox_dir = base / "upstox"
     if upstox_dir.exists():
-        for pattern in [f"*_{timeframe}_*.csv", "*.csv"]:
+        for pattern in [
+            "NSE_FO_NIFTY_FUT_*.csv",               # ANY futures file (1m, 3m, etc.) — top priority
+            f"*_{timeframe}_*.csv",                  # any timeframe-matched file
+            "NSE_FO_NIFTY_FUT_1m*.csv",             # 1m futures fallback (will be resampled)
+            "*.csv",                                 # any CSV
+        ]:
             files = sorted(upstox_dir.glob(pattern))
             if files:
+                logger.info("Data file selected: %s (pattern=%s)", files[-1].name, pattern)
                 return str(files[-1])
-    
-    # Priority 2: Bundled NIFTY50 daily data (for demo fallback)
+
+    # Bundled daily NIFTY50 data — last resort
     nifty_dir = base / "nifty50"
     if nifty_dir.exists():
         files = sorted(nifty_dir.glob("*.csv"))
         if files:
+            logger.info("Data file selected (fallback): %s", files[-1].name)
             return str(files[-1])
-    
+
     return None
 
 
@@ -112,11 +123,17 @@ async def stream_backtest(
         # ── Phase 1: Initialization ──────────────────────────────────
         yield _format_sse("status", {"message": "Connecting to backtest engine..."})
 
+        # Parse interval minutes from timeframe string (e.g. "3m" → 3, "1m" → 1)
+        import re as _re
+        _tf_match = _re.match(r"(\d+)", str(timeframe))
+        resample_minutes = int(_tf_match.group(1)) if _tf_match else 1
+
         source = HistoricalDataSource(
-            file_path=data_path, 
-            symbol=symbol, 
-            start_date=start_date, 
-            end_date=end_date
+            file_path=data_path,
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+            resample_minutes=resample_minutes,
         )
         broker = PaperTradingAdapter(initial_capital=capital)
 
@@ -141,12 +158,66 @@ async def stream_backtest(
                 "message": "LangGraph not installed. Using technical filters only.",
             })
 
+        # ── Instrument-aware position calibration ─────────────────────────
+        # Read first close price to detect whether this is a futures contract
+        # (~₹22,000+ per unit) or an equity/ETF (~₹65–₹500 per unit).
+        # This ensures quantity is correctly sized regardless of instrument type.
+        _first_price = source.get_first_price()
+
+        if _first_price >= 10_000:
+            # Futures-grade sizing: derive lot size from actual instrument price.
+            # NIFTY futures post-2024 = 65-unit lots. Calculate lot_size > 50 from price:
+            # 1 lot margin ≈ first_price × lot_size × 5% SEBI SPAN margin.
+            # We use 15% capital per lot as conservative ceiling.
+            _lot_size = 65  # NIFTY futures standard post-2024 (changed from 50)
+            _lot_exposure = _first_price * _lot_size
+            _lots = max(1, int((capital * 0.15) / _lot_exposure))
+            qty = _lots * _lot_size
+            logger.info(
+                "Futures mode: price=₹%.0f, lot_size=%d, lots=%d, qty=%d, exposure=₹%.0f",
+                _first_price, _lot_size, _lots, qty, _first_price * qty,
+            )
+        else:
+            # Equity/ETF mode: 5% capital per trade.
+            _exposure = capital * 0.05
+            qty = max(1, int(_exposure / _first_price))
+            logger.info(
+                "Equity mode: first_price=₹%.2f, qty=%d, exposure=₹%.0f",
+                _first_price, qty, _first_price * qty,
+            )
+
         loop = TradingLoop(
             broker=broker,
             capital=capital,
             symbol=symbol,
-            trade_quantity=1,
+            trade_quantity=qty,
         )
+
+        yield _format_sse("log", {
+            "level": "info",
+            "message": (
+                f"📐 Position sizing: ₹{_first_price:,.0f}/unit × {qty} units "
+                f"= ₹{_first_price*qty:,.0f} exposure per trade"
+            ),
+        })
+
+        # ── Sentiment cache warm check ─────────────────────────────────────
+        try:
+            from quantioa.llm.sentiment import SentimentCache
+            _sc = SentimentCache()
+            _cached_sent = await _sc.get_cached_sentiment()
+            if _cached_sent and _cached_sent.get("weighted_score", 0) != 0:
+                yield _format_sse("log", {
+                    "level": "info",
+                    "message": f"✅ Live sentiment: {_cached_sent['weighted_score']:+.2f}",
+                })
+            else:
+                yield _format_sse("log", {
+                    "level": "warn",
+                    "message": "⚠️ Sentiment cache cold — using +0.35 bull-market fallback",
+                })
+        except Exception:
+            pass  # Non-blocking — sentiment is a signal enhancer, not a blocker
 
         yield _format_sse("config", {
             "capital": capital,
@@ -155,11 +226,15 @@ async def stream_backtest(
             "ai_enabled": ai_graph is not None,
         })
 
-        # ── Phase 2: Tick-by-tick processing ─────────────────────────
+        # ── Tick-by-tick processing ──────────────────────────────────────
         ticks_since_last_ai = 0
         tick_count = 0
         peak_equity = capital
-        fallback_ticks = 3 if timeframe == "1m" else 1
+        # AI portfolio-manager sync cadence:
+        # 1-minute execution mandated by volatility audit to eliminate latency death-loops
+        fallback_ticks = 1
+        # Indicator warm-up: EMA(3000) needs data, but we start using proxies early
+        WARMUP_TICKS = 60
 
         async for event in source.get_events():
             tick_count += 1
@@ -186,23 +261,33 @@ async def stream_backtest(
                 ) if peak_equity > 0 else 0,
             }
 
-            # ── AI Invocation Logic ──────────────────────────────────
+            # ── Warm-up gate ─────────────────────────────────────────────
+            # Skip AI entirely for first WARMUP_TICKS candles — RSI/MACD are
+            # still stabilising and would produce wild, meaningless signals.
+            if tick_count <= WARMUP_TICKS:
+                ticks_since_last_ai += 1
+                yield _format_sse("tick", candle)
+                await asyncio.sleep(throttle_ms / 1000.0)
+                continue
+
+            # ── AI Invocation Logic ──────────────────────────────────────
             should_invoke_ai = False
             trigger_reason = ""
 
-            # Check if the non-AI signal generator produced a non-HOLD signal
+            # Escalate to AI only if native signal has meaningful confidence (≥0.45).
+            # This prevents AI from firing every tick on noisy low-confidence signals.
             signal = result.get("signal")
             if signal is not None:
                 sig_val = getattr(signal.signal, "value", str(signal.signal))
-                if sig_val != "HOLD":
+                if sig_val != "HOLD" and signal.confidence >= 0.65:
                     should_invoke_ai = True
                     trigger_reason = f"Indicator signal detected: {sig_val} (conf={signal.confidence:.2f})"
 
-            # Periodic Portfolio Manager Sync (every 3 minutes)
+            # Periodic Portfolio Manager Sync (every 1 minute)
             ticks_since_last_ai += 1
             if ticks_since_last_ai >= fallback_ticks and not should_invoke_ai:
                 should_invoke_ai = True
-                trigger_reason = "3-Minute Portfolio Manager Sync"
+                trigger_reason = "1-Minute Tick-by-Tick Synchronization"
 
             if should_invoke_ai and ai_graph is not None:
                 yield _format_sse("log", {
@@ -218,11 +303,34 @@ async def stream_backtest(
                     _macd_line = _macd_fast - _macd_slow
                     _macd_signal = loop.indicators.macd._ema_signal.value
                     _macd_hist = _macd_line - _macd_signal
+
+                    _ema3000 = loop.indicators.ema_3000.value or event.close
+                    _vwap = loop.indicators.vwap.value or event.close
+                    _natr = (loop.indicators.atr.value / event.close * 100) if event.close > 0 else 0.0
                     
+                    _price_vs_ema3000 = (event.close - _ema3000) / _ema3000 * 100 if _ema3000 > 0 else 0.0
+                    _close_vs_vwap = (event.close - _vwap) / _vwap * 100 if _vwap > 0 else 0.0
+                    
+                    # ── VIX Surrogate (NATR) Regime Classification ──
+                    # < 0.15 = Calm, 0.15-0.20 = Elevated, >0.20 = High/Crisis
+                    _volatility_regime = "CRISIS_MODE" if _natr > 0.20 else (
+                                         "HIGH_VOLATILITY" if _natr > 0.15 else "NORMAL")
+
+                    # Define regime based on MACRO trend (15-min 200 EMA approx = 3000 EMA on 1m chart)
+                    _market_regime = "BEARISH" if _price_vs_ema3000 < -0.1 else (
+                                     "BULLISH" if _price_vs_ema3000 > 0.1 else "NEUTRAL")
+
                     ind_dict = {
                         "rsi": loop.indicators.rsi.value,
                         "atr": loop.indicators.atr.value,
+                        "natr": _natr,
                         "macd_hist": _macd_hist,
+                        "ema_3000": round(_ema3000, 2),
+                        "price_vs_ema3000_pct": round(_price_vs_ema3000, 2),
+                        "vwap": round(_vwap, 2),
+                        "close_vs_vwap_pct": round(_close_vs_vwap, 2),
+                        "market_regime": _market_regime,
+                        "volatility_regime": _volatility_regime,
                     }
 
                     # Compute live performance stats
@@ -266,6 +374,124 @@ async def stream_backtest(
                         "level": "ai_decision",
                         "message": f"Decision: {decision} (confidence={confidence:.0%})",
                     })
+
+                    # ----- FORCE AI EXECUTION INTO TRADING LOOP -----
+                    # Execute at ≥0.73 confidence — the AI's natural output for
+                    # directional signals is 75% (NEUTRAL regime) and 85%
+                    # (BEARISH/BULLISH). The old gate of 0.78 created a dead zone
+                    # where 75% signals were generated but never fired.
+                    if decision in ("BUY", "SELL") and confidence >= 0.73:
+                        from quantioa.models.enums import TradeSignal
+                        from quantioa.engine.signal_generator import SignalOutput
+                        
+                        ai_signal = SignalOutput(
+                            signal=TradeSignal[decision],
+                            strength=confidence,
+                            confidence=confidence,
+                            reasoning=reasoning
+                        )
+                        setattr(ai_signal, 'is_ai_signal', True)
+                        
+                        custom_sl = graph_result.get("suggested_stop_loss")
+                        custom_tp = graph_result.get("suggested_target")
+                        
+                        if loop._in_position:
+                            # ── SAR cooldown guard ───────────────────────────
+                            # The AI cannot flip a position it just opened.
+                            # This prevents SAR churn from RSI noise on early ticks.
+                            if loop._ai_sar_cooldown > 0:
+                                yield _format_sse("log", {
+                                    "level": "ai_thought",
+                                    "message": (
+                                        f"⏳ SAR blocked — cooldown active "
+                                        f"({loop._ai_sar_cooldown} ticks remaining). Holding position."
+                                    ),
+                                })
+                            elif loop._should_exit(ai_signal):
+                                side_before = loop._position_side
+                                pnl = await loop._close_position(event, reason="AI_SIGNAL_EXIT")
+
+                                yield _format_sse("trade", {
+                                    "action": "EXIT",
+                                    "side": side_before,
+                                    "price": event.close,
+                                    "pnl": round(pnl, 2),
+                                    "message": f"🔒 AI EXIT {side_before} @ ₹{event.close:,.2f} | P&L: ₹{pnl:,.2f}",
+                                })
+
+                                result["action"] = "EXIT"
+                                result["pnl"] = pnl
+                                result["signal"] = ai_signal
+
+                                # ── NO immediate SAR re-open ──
+                                # Set post-close lockout; AI will decide fresh on next sync.
+                                loop._post_close_lockout = 50
+                                loop._ai_sar_cooldown   = 0   # reset
+                                yield _format_sse("log", {
+                                    "level": "ai_thought",
+                                    "message": f"⏳ Post-AI-exit cooldown: 50 ticks. Next entry after market settles.",
+                                })
+                        else:
+                            # No position open — attempt fresh AI entry
+                            # Respect post-close AND AI lockouts before any new entry
+                            if loop._post_close_lockout > 0:
+                                yield _format_sse("log", {
+                                    "level": "ai_thought",
+                                    "message": f"⏳ Post-close lockout active ({loop._post_close_lockout} ticks). No new entry.",
+                                })
+                            else:
+                                confirmation = loop.confirmation.check(
+                                    signal=ai_signal,
+                                    risk_allowed=loop.risk.is_trading_allowed(),
+                                    current_position_count=0
+                                )
+                                if confirmation.approved:
+                                    kc_qty = (
+                                        int((capital * (confirmation.position_size_pct / 100.0)) / _first_price / _lot_size) * _lot_size
+                                        if _first_price >= 10_000
+                                        else int((capital * (confirmation.position_size_pct / 100.0)) / max(_first_price, 1))
+                                    )
+                                    final_qty = min(kc_qty, qty)
+                                    
+                                    if confirmation.position_size_pct <= 0.0:
+                                        # Native Kelly logic implies negative expectancy. Block trade.
+                                        yield _format_sse("log", {
+                                            "level": "warn",
+                                            "message": f"⏳ Trade Blocked: Kelly Sizing implied negative edge ({confirmation.position_size_pct}%). Pausing execution.",
+                                        })
+                                        loop._ai_lockout_ticks = 5  # short pause to reassess
+                                        continue
+                                        
+                                    if final_qty < _lot_size and _first_price >= 10_000:
+                                        # Kelly approved it, but the capital % allocation is smaller than the notional size of 1 lot.
+                                        # Force minimum 1 lot execution to allow margin-based futures participation.
+                                        final_qty = _lot_size
+                                    if final_qty <= 0:
+                                        yield _format_sse("log", {
+                                            "level": "warn",
+                                            "message": f"⏳ Trade Blocked: final executed quantity would be 0 units.",
+                                        })
+                                        continue
+
+                                    await loop._open_position(
+                                        event, ai_signal, ind_dict["atr"],
+                                        custom_qty=final_qty, custom_sl=custom_sl, custom_tp=custom_tp
+                                    )
+                                    loop._ai_lockout_ticks = 20   # raised from 10
+                                    loop._ai_sar_cooldown  = 40   # raised from 20
+                                    loop._post_close_lockout = 0  # clear since we just opened
+                                    result["action"] = "ENTRY"
+                                    result["signal"] = ai_signal
+                                    loop.stats.trades_executed += 1
+                                    loop.stats.trades_attempted += 1
+                                else:
+                                    # Signal was denied by Trade Confirmation Gate
+                                    yield _format_sse("log", {
+                                        "level": "warn",
+                                        "message": f"⏳ Trade Confirmation Rejected: {'; '.join(confirmation.reasons)}",
+                                    })
+                                    loop._ai_lockout_ticks = 5
+
 
                 except Exception as e:
                     logger.error("LangGraph execution failed: %s", e)

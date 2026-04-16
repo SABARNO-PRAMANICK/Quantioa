@@ -45,7 +45,10 @@ class RiskFramework:
         self.initial_capital = capital
         self.current_equity = capital
         self.peak_equity = capital
-        self.positions = PositionRiskManager(atr_multiplier=atr_multiplier)
+        # atr_multiplier=3.5 → stop is 3.5× entry-ATR from entry price.
+        # On 3m NIFTY futures (ATR ~15-25 pts), this gives 52-87 pts breathing room
+        # before stopping out — enough to survive normal bar-to-bar noise.
+        self.positions = PositionRiskManager(atr_multiplier=atr_multiplier if atr_multiplier != 2.0 else 3.5)
         self.daily = DailyLimitTracker(max_loss_pct=daily_loss_pct, capital=capital)
         self.global_gates = global_exit_gates
         
@@ -59,8 +62,11 @@ class RiskFramework:
         side: str,
         entry_price: float,
         atr: float,
+        custom_stop_price: float | None = None,
+        custom_target_price: float | None = None,
+        natr: float = 0.0,
     ) -> None:
-        self.positions.register_position(symbol, side, entry_price, atr)
+        self.positions.register_position(symbol, side, entry_price, atr, custom_stop_price, custom_target_price, natr)
 
     def check_position(
         self,

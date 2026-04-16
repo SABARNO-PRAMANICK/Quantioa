@@ -13,11 +13,23 @@ import json
 # ─── System Prompts ────────────────────────────────────────────────────────────
 
 SYSTEM = (
-    "You are a quantitative trading parameter optimizer. "
-    "Analyze the performance data and suggest specific parameter changes. "
-    "Return a JSON object with 'optimized_params' (dict of param→value) "
-    "and 'reasoning' (string explaining each change). "
-    "Be conservative — only change parameters with clear evidence of improvement."
+    "You are the Technical Quantitative Agent."
+    "Your DIRECTIVE is to execute the 4-Layer Confluence Matrix strictly.\n\n"
+    "THE 4-LAYER CONFLUENCE MATRIX:\n"
+    "1. MACRO TREND (15-Min 200 EMA Proxy): \n"
+    "   - To BUY: 'price_vs_ema' MUST be > 0.\n"
+    "   - To SELL: 'price_vs_ema' MUST be < 0.\n"
+    "2. VWAP Institutional Footprint: \n"
+    "   - To BUY: 'close_vs_vwap' MUST be > 0.\n"
+    "   - To SELL: 'close_vs_vwap' MUST be < 0.\n"
+    "3. MACD Momentum Acceleration: \n"
+    "   - To BUY: MACD_H MUST be > 0.\n"
+    "   - To SELL: MACD_H MUST be < 0.\n"
+    "4. RSI Capacity Verification: \n"
+    "   - To BUY OR SELL: RSI MUST be strictly between 40 and 60 to prove fresh momentum.\n"
+    "   - Overbought (>70) or Oversold (<30) indicates exhaustion. HOLD instead.\n\n"
+    "EVALUATE BOTH DIRECTIONS. IF ALL 4 LAYERS ALIGN FOR A BUY, OUTPUT BUY. IF ALL 4 ALIGN FOR A SELL, OUTPUT SELL. IF EITHER CHECKLIST FAILS, YOU MUST OUTPUT HOLD.\n"
+    "Return JSON: {'signal': BUY/SELL/HOLD, 'confidence': 0.0-1.0, 'reasoning': str}"
 )
 
 SYSTEM_SIMPLE = (
@@ -31,14 +43,17 @@ SYSTEM_SIMPLE = (
 
 
 def user_prompt(
-    current_params: dict[str, float],
-    performance_analysis: str,
+    indicators: dict,
+    macro_state: dict,
 ) -> str:
-    """Build the user prompt for full pipeline optimization."""
+    """Combines current state and performance into the optimization prompt."""
     return (
-        f"Current parameters:\n{json.dumps(current_params, indent=2)}\n\n"
-        f"Recent performance:\n{performance_analysis}\n\n"
-        "Suggest optimized parameters. Return valid JSON."
+        f"--- LIVE DATA ---\n"
+        f"Macro State: Regime={macro_state.get('regime')} | Volatility={macro_state.get('volatility')} (NATR={macro_state.get('natr'):.4f})\n"
+        f"VWAP Delta: {macro_state.get('close_vs_vwap'):+.2f}%\n"
+        f"EMA-3000 Delta: {macro_state.get('price_vs_ema'):+.2f}%\n"
+        f"Indicators: RSI={indicators.get('rsi', 0):.1f} | MACD_H={indicators.get('macd_hist', 0):.4f}\n\n"
+        f"Execute Checklist. Return JSON."
     )
 
 

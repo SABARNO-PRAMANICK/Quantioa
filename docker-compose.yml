@@ -343,10 +343,13 @@ services:
     environment:
       SERVICE_NAME: backtest-service
       SERVICE_MODULE: quantioa.services.backtest.main
-      REDIS_URL: redis://redis:6379/8
+      # DB 0 is the shared sentiment DB — backtest reads sentiment from here
+      REDIS_URL: redis://redis:6379/0
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GROQ_API_KEY: ${GROQ_API_KEY}
       AI_MODEL: ${AI_MODEL}
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
     volumes:
@@ -360,6 +363,34 @@ services:
         condition: service_healthy
     networks:
       - backend-net
+
+  # ─── Sentiment Service ─────────────────────────────────────────────────
+  # Standalone background process: calls Perplexity Sonar Pro every 6h
+  # and writes results to Redis DB 0 for all services to consume.
+  sentiment-service:
+    build:
+      context: .
+      dockerfile: docker/sentiment.Dockerfile
+    container_name: quantioa-sentiment
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      SERVICE_NAME: sentiment-service
+      # Write to DB 0 — the shared sentiment namespace read by all services
+      REDIS_URL: redis://redis:6379/0
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
+      SENTIMENT_INTERVAL_HOURS: "6"
+      SENTIMENT_SYMBOLS: "NIFTY50,BANKNIFTY"
+      SENTIMENT_MODE: "auto"
+      SENTIMENT_MAX_CALLS: "12"
+      SENTIMENT_DAILY_BUDGET: "2.0"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - backend-net
+
 
   # ─── Frontend ──────────────────────────────────────────────────────────
 

@@ -38,6 +38,7 @@ class HistoricalDataSource(DataSource):
         date_format: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        resample_minutes: int = 1,
     ):
         self.file_path = file_path
         self.symbol = symbol
@@ -45,6 +46,7 @@ class HistoricalDataSource(DataSource):
         self.date_format = date_format
         self.start_date = start_date
         self.end_date = end_date
+        self.resample_minutes = resample_minutes
         self._df: pd.DataFrame | None = None
 
     def _load(self) -> pd.DataFrame:
@@ -66,39 +68,80 @@ class HistoricalDataSource(DataSource):
                 f"Available: {list(df.columns)}"
             )
 
+        # Remember original row count for resample logging
+        original_row_count = len(df)
+
         # Parse timestamp
         ts_col = self.timestamp_col.lower()
         if ts_col in df.columns:
-            df[ts_col] = pd.to_datetime(df[ts_col], format=self.date_format)
+            df[ts_col] = pd.to_datetime(df[ts_col], format=self.date_format, utc=True)
             df = df.sort_values(ts_col).reset_index(drop=True)
-            df["_ts_epoch"] = df[ts_col].astype("int64") / 1e9
+            df["_ts_epoch"] = (df[ts_col] - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds()
         elif "date" in df.columns:
-            df["date"] = pd.to_datetime(df["date"], format=self.date_format)
+            df["date"] = pd.to_datetime(df["date"], format=self.date_format, utc=True)
             df = df.sort_values("date").reset_index(drop=True)
-            df["_ts_epoch"] = df["date"].astype("int64") / 1e9
+            df["_ts_epoch"] = (df["date"] - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds()
         else:
             # No timestamp column — use row index as sequential timestamps
             logger.warning("No timestamp column found; using row index as timestamp.")
             df["_ts_epoch"] = range(len(df))
 
+        # Resample to larger timeframe if requested (e.g. 1m → 3m)
+        if self.resample_minutes > 1 and ts_col in df.columns:
+            rule = f"{self.resample_minutes}min"
+            df = (
+                df.set_index(ts_col)
+                .resample(rule)
+                .agg({
+                    "open":   "first",
+                    "high":   "max",
+                    "low":    "min",
+                    "close":  "last",
+                    "volume": "sum",
+                })
+                .dropna(subset=["close"])  # drop empty bars (gaps / non-trading)
+                .reset_index()
+            )
+            df.rename(columns={ts_col: ts_col}, inplace=True)  # keep name
+            df["_ts_epoch"] = (df[ts_col] - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds()
+            logger.info(
+                "Resampled %d 1m bars → %d %dm bars",
+                original_row_count, len(df), self.resample_minutes,
+            )
+
         # Filter by date if provided
         if self.start_date and "_ts_epoch" in df.columns:
-            start_dt = pd.to_datetime(self.start_date)
-            start_epoch = start_dt.timestamp()
+            start_dt = pd.to_datetime(self.start_date, utc=True)
+            start_epoch = (start_dt - pd.Timestamp("1970-01-01", tz="UTC")).total_seconds()
             df = df[df["_ts_epoch"] >= start_epoch]
             
         if self.end_date and "_ts_epoch" in df.columns:
-            end_dt = pd.to_datetime(self.end_date)
+            end_dt = pd.to_datetime(self.end_date, utc=True)
             # Add 23:59:59 to the end date if it's just a YYYY-MM-DD
             if " " not in self.end_date and "T" not in self.end_date:
                 end_dt += pd.Timedelta(days=1, seconds=-1)
-            end_epoch = end_dt.timestamp()
+            end_epoch = (end_dt - pd.Timestamp("1970-01-01", tz="UTC")).total_seconds()
             df = df[df["_ts_epoch"] <= end_epoch]
 
         logger.info(
             "Loaded %d rows from %s for %s", len(df), self.file_path, self.symbol
         )
         return df
+
+    def get_first_price(self) -> float:
+        """Return the first closing price in the dataset.
+
+        Used by the backtest engine to auto-calibrate position quantity to
+        the actual instrument price — whether that is a ₹65 ETF, a ₹22,000
+        NIFTY futures contract, or any other instrument. Reads from the
+        internal DataFrame directly without consuming the async generator.
+        """
+        if self._df is None:
+            self._df = self._load()
+        if self._df.empty:
+            logger.warning("Empty dataset — returning fallback price 100.0")
+            return 100.0
+        return float(self._df["close"].iloc[0])
 
     async def get_events(self) -> AsyncGenerator[MarketEvent, None]:
         """Yield one MarketEvent per OHLCV row, sorted by timestamp."""

@@ -125,6 +125,22 @@ sudo docker volume rm quantioa_kafka_data quantioa_zookeeper_data
 sudo docker compose up -d
 ```
 
+### Next.js Frontend Crash (`TurbopackInternalError: Permission denied (os error 13)`)
+
+When attempting to run `npm run dev` directly on an externally mounted HDD or restricted file system, Turbopack fails to write `.next` cache files due to permission errors.
+**Resolution:** Always use Docker to run the frontend, which operates as root inside the container and bypasses host permission restrictions:
+```bash
+sudo docker compose up -d --build frontend
+```
+
+### Python Virtual Environment (`ModuleNotFoundError: No module named 'quantioa'`)
+
+If `uv run` fails indicating that the virtual environment path has moved (e.g., after migrating the repository to a new drive) or struggles to find modules, do not attempt to run the backtest services locally.
+**Resolution:** Let Docker handle dependencies through the unified Compose network:
+```bash
+sudo docker compose up -d --build backtest-service api-gateway
+```
+
 ### Database migrations (after purging postgres volume)
 
 ```bash

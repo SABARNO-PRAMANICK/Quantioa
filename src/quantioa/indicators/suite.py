@@ -37,6 +37,7 @@ class StreamingIndicatorSuite:
         self.ema_9 = StreamingEMA(9)
         self.ema_21 = StreamingEMA(21)
         self.ema_55 = StreamingEMA(55)
+        self.ema_3000 = StreamingEMA(3000)
 
         # Momentum
         self.rsi = StreamingRSI(14)
@@ -65,6 +66,7 @@ class StreamingIndicatorSuite:
         ema_9 = self.ema_9.update(tick.close)
         ema_21 = self.ema_21.update(tick.close)
         ema_55 = self.ema_55.update(tick.close)
+        ema_3000 = self.ema_3000.update(tick.close)
 
         # ── Momentum ──
         rsi = self.rsi.update(tick.close)
@@ -72,6 +74,7 @@ class StreamingIndicatorSuite:
 
         # ── Volatility ──
         atr = self.atr.update(tick.high, tick.low, tick.close)
+        natr = (atr / tick.close * 100) if tick.close > 0 else 0.0
         keltner_upper, keltner_mid, keltner_lower = self.keltner.update(
             tick.high, tick.low, tick.close
         )
@@ -87,11 +90,13 @@ class StreamingIndicatorSuite:
             ema_9=ema_9,
             ema_21=ema_21,
             ema_55=ema_55,
+            ema_3000=ema_3000,
             rsi=rsi,
             macd_line=macd_line,
             macd_signal=macd_signal,
             macd_hist=macd_hist,
             atr=atr,
+            natr=natr,
             keltner_upper=keltner_upper,
             keltner_mid=keltner_mid,
             keltner_lower=keltner_lower,
@@ -108,7 +113,7 @@ class StreamingIndicatorSuite:
     @property
     def ready(self) -> bool:
         """True once enough ticks have passed for all indicators to be meaningful."""
-        return self._tick_count >= 55  # Longest EMA period
+        return self._tick_count >= 3000  # Longest EMA period
 
     def reset_session(self) -> None:
         """Reset session-based indicators (VWAP). Call at market open."""
@@ -121,6 +126,7 @@ class StreamingIndicatorSuite:
         self.ema_9.reset()
         self.ema_21.reset()
         self.ema_55.reset()
+        self.ema_3000.reset()
         self.rsi.reset()
         self.macd.reset()
         self.atr.reset()

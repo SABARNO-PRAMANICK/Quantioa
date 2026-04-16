@@ -188,6 +188,7 @@ class IndicatorSnapshot:
     ema_9: float = 0.0
     ema_21: float = 0.0
     ema_55: float = 0.0
+    ema_3000: float = 0.0
 
     # Momentum
     rsi: float = 50.0
@@ -197,6 +198,7 @@ class IndicatorSnapshot:
 
     # Volatility
     atr: float = 0.0
+    natr: float = 0.0
     keltner_upper: float = 0.0
     keltner_mid: float = 0.0
     keltner_lower: float = 0.0

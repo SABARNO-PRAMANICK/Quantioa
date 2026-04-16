@@ -165,18 +165,24 @@ class TradingLoop:
         self._last_execution_metrics: ExecutionMetrics | None = None
         self._trade_counter = 0
         self._needs_fresh_data = False  # Block-and-Skip flag
+        self._ai_lockout_ticks = 0
+        self._ai_sar_cooldown = 0   # AI cannot SAR its own position for N ticks after entry
+        self._current_qty: int = 0  # exact qty of the currently open position
+        self._post_close_lockout: int = 0  # blocks ALL new entries for N ticks after ANY close
 
     async def process_tick(self, tick: MarketEvent) -> dict:
-        """Process a single tick through the full pipeline.
-
-        Returns a dict with:
-            - action: "ENTRY" | "EXIT" | "HOLD" | "STOPPED"
-            - signal: SignalOutput (if generated)
-            - confirmation: ConfirmationResult (if checked)
-            - pnl: float (if position closed)
-        """
+        """Process a single tick through the full pipeline."""
         self.stats.ticks_processed += 1
-        result: dict = {"action": "HOLD", "tick": tick.close}
+        if self._ai_lockout_ticks > 0:
+            self._ai_lockout_ticks -= 1
+        if self._ai_sar_cooldown > 0:
+            self._ai_sar_cooldown -= 1
+        if self._post_close_lockout > 0:
+            self._post_close_lockout -= 1
+            # During post-close lockout, skip everything except indicator update
+            if not self._in_position:
+                snapshot = self.indicators.update(tick)
+                return {"action": "COOLDOWN", "tick": tick.close}
 
         # 1. Update indicators
         snapshot = self.indicators.update(tick)
@@ -202,21 +208,26 @@ class TradingLoop:
             self.broker.set_price(tick.symbol, tick.close)
 
         atr = ind_values["atr"] or tick.close * 0.01  # fallback 1%
+        result: dict = {"action": "HOLD", "tick": tick.close}
 
-        # 3. Check existing position for stop-loss
+        # 3. Check existing position for stop-loss / trailing stop
         if self._in_position:
             stop_hit = self.risk.check_position(tick.symbol, tick.close, atr)
             if stop_hit:
                 pnl = await self._close_position(tick, reason="STOP_LOSS")
+                # ── Post-close lockout: block ALL new entries for 50 ticks ──
+                self._post_close_lockout = 50
                 result["action"] = "STOPPED"
                 result["pnl"] = pnl
                 self.stats.stops_hit += 1
                 return result
 
-            # Check for exit signal (opposite signal)
+            # Check for native exit signal (opposite direction)
             signal = await self._generate_signal(ind_values, tick)
             if self._should_exit(signal):
                 pnl = await self._close_position(tick, reason="SIGNAL_EXIT")
+                # ── Post-close lockout: block ALL new entries for 50 ticks ──
+                self._post_close_lockout = 50
                 result["action"] = "EXIT"
                 result["pnl"] = pnl
                 result["signal"] = signal
@@ -225,7 +236,13 @@ class TradingLoop:
             result["action"] = "HOLD_POSITION"
             return result
 
-        # 4. Generate signal for new entry
+        # 4. Generate signal for potential new entry
+        #    Skip if ANY lockout is active (AI-set or post-close).
+        #    This permanently channels entries through the AI pathway in main.py.
+        if self._ai_lockout_ticks > 0 or self._post_close_lockout > 0:
+            result["action"] = "COOLDOWN"
+            return result
+
         signal = await self._generate_signal(ind_values, tick)
         self._last_signal = signal
         self.stats.signals_generated += 1
@@ -322,7 +339,15 @@ class TradingLoop:
             sentiment_result=sentiment_dict,
         )
 
-    async def _open_position(self, tick: MarketEvent, signal: SignalOutput, atr: float) -> None:
+    async def _open_position(
+        self,
+        tick: MarketEvent,
+        signal: SignalOutput,
+        atr: float,
+        custom_qty: int | None = None,
+        custom_sl: float | None = None,
+        custom_tp: float | None = None,
+    ) -> None:
         """Open a new position using the ExecutionManager.
 
         Phase 6: Evaluates slippage, selects optimal execution strategy
@@ -335,8 +360,10 @@ class TradingLoop:
         order_book = await self.broker.get_order_book_snapshot(tick.symbol)
         atr_pct = (atr / tick.close * 100) if tick.close > 0 else 1.0
 
+        qty = custom_qty if custom_qty is not None else self.trade_qty
+
         plan = self.execution_mgr.evaluate(
-            order_quantity=self.trade_qty,
+            order_quantity=qty,
             order_book=order_book,
             side=side,
             atr_pct=atr_pct,
@@ -352,7 +379,7 @@ class TradingLoop:
                 strategy=plan.strategy,
                 symbol=tick.symbol,
                 side=side,
-                total_quantity=self.trade_qty,
+                total_quantity=qty,
                 current_price=tick.close,
             )
             # Execute all child orders sequentially
@@ -378,7 +405,7 @@ class TradingLoop:
 
             logger.info(
                 "ENTRY %s %s x%d via %s (%d slices) @ avg ₹%.2f",
-                side.value, tick.symbol, self.trade_qty,
+                side.value, tick.symbol, qty,
                 plan.strategy.value, len(parent.children), actual_price,
             )
         else:
@@ -386,7 +413,7 @@ class TradingLoop:
             order = Order(
                 symbol=tick.symbol,
                 side=side,
-                quantity=self.trade_qty,
+                quantity=qty,
             )
             resp = await self.broker.place_order(order)
             actual_price = resp.filled_price or tick.close
@@ -404,7 +431,7 @@ class TradingLoop:
 
             logger.info(
                 "ENTRY %s %s x%d via %s @ ₹%.2f (conf=%.2f)",
-                side.value, tick.symbol, self.trade_qty,
+                side.value, tick.symbol, qty,
                 plan.strategy.value, actual_price, signal.confidence,
             )
 
@@ -421,25 +448,36 @@ class TradingLoop:
                 metrics.broker_latency_ms, tick.symbol,
             )
 
+        # Apply 0.05% institutional slippage penalty on entry
+        slippage_factor = 1.0005 if side == TradeSide.LONG else 0.9995
+        self._entry_price = tick.close * slippage_factor
+        
         self._in_position = True
         self._position_side = side.value
-        self._entry_price = tick.close
+        self._current_qty = qty
         self._entry_tick_idx = self.stats.ticks_processed
         self._trade_counter += 1
 
-        # Register with risk framework
-        self.risk.register_position(tick.symbol, side.value, tick.close, atr)
+        natr = ind_values.get("natr", 0.0)
+        # Register with risk framework using the actual slipped price and live NATR
+        self.risk.register_position(tick.symbol, side.value, self._entry_price, atr, custom_sl, custom_tp, natr=natr)
 
     async def _close_position(self, tick: MarketEvent, reason: str = "") -> float:
         """Close current position and return P&L."""
+        # Use _current_qty (actual opened qty) — not trade_qty (the ceiling)
+        close_qty = self._current_qty if self._current_qty > 0 else self.trade_qty
+        
+        # Apply 0.05% institutional slippage penalty on exit
         if self._position_side == "LONG":
-            pnl = (tick.close - self._entry_price) * self.trade_qty
-            side = TradeSide.SHORT  # sell to close
+            exit_price = tick.close * 0.9995  # selling to close = filled lower
+            pnl = (exit_price - self._entry_price) * close_qty
+            side = TradeSide.SHORT
         else:
-            pnl = (self._entry_price - tick.close) * self.trade_qty
-            side = TradeSide.LONG  # buy to close
+            exit_price = tick.close * 1.0005  # buying to close = filled higher
+            pnl = (self._entry_price - exit_price) * close_qty
+            side = TradeSide.LONG
 
-        order = Order(symbol=tick.symbol, side=side, quantity=self.trade_qty)
+        order = Order(symbol=tick.symbol, side=side, quantity=close_qty)
         await self.broker.place_order(order)
 
         self.risk.record_trade_pnl(pnl)
@@ -453,7 +491,7 @@ class TradingLoop:
             side=TradeSide.LONG if self._position_side == "LONG" else TradeSide.SHORT,
             quantity=self.trade_qty,
             entry_price=self._entry_price,
-            exit_price=tick.close,
+            exit_price=exit_price,
             entry_time=float(self._entry_tick_idx),
             exit_time=float(self.stats.ticks_processed),
             exit_reason=reason,
@@ -468,11 +506,31 @@ class TradingLoop:
         self._in_position = False
         self._position_side = ""
         self._entry_price = 0.0
+        self._current_qty = 0
+        # Note: _post_close_lockout is set by the CALLER (process_tick or main.py)
+        # because we need to distinguish which code path sets the cooldown length
 
         return pnl
 
     def _should_exit(self, signal: SignalOutput) -> bool:
         """Check if signal suggests closing current position."""
+        if getattr(signal, "is_ai_signal", False):
+            sv = _sig_val(signal.signal)
+            if self._position_side == "LONG" and sv == "SELL":
+                return True
+            if self._position_side == "SHORT" and sv == "BUY":
+                return True
+            return False
+
+        if self._ai_lockout_ticks > 0:
+            # AI lock active, need extremely high conviction to override
+            sv = _sig_val(signal.signal)
+            if self._position_side == "LONG" and sv == "SELL":
+                return signal.confidence > 0.8  # Usually it was 0.4
+            if self._position_side == "SHORT" and sv == "BUY":
+                return signal.confidence > 0.8
+            return False
+
         sv = _sig_val(signal.signal)
         if sv == "HOLD":
             return False
