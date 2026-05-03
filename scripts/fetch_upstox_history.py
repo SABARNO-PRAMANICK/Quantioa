@@ -168,7 +168,7 @@ SCENARIOS = {
         "unit": "minutes",
         "interval": 3,
         "start": "2022-06-01",
-        "end": "2022-10-31",
+        "end": "2022-06-30",
         "description": "2022 Rate Hike Bear Market — NIFTY50 Index 3m",
     },
     "covid_crash": {
@@ -199,7 +199,7 @@ Pre-built scenarios (use --scenario):
   iran_war      Mar-Apr 2026, NIFTY 3m (crisis)
   q4_2023_bull  Oct-Dec 2023, NIFTY 3m (bull)
   election_2024 Nov-Dec 2024, NIFTY 3m (bull)
-  bear_2022     Jun-Oct 2022, NIFTY 3m (bear)
+  bear_2022     Jun 2022, NIFTY 3m (bear)
   covid_crash   Feb-Apr 2020, NIFTY daily (supplementary)
   bull_2021     Jan-Nov 2021, NIFTY daily (supplementary)
 

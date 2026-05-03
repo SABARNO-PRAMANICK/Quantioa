@@ -21,7 +21,7 @@ class WidgetErrorBoundary extends React.Component {
       return (
         <div className="flex items-center justify-center h-full w-full text-slate-500 text-sm font-mono">
           <div className="text-center">
-            <div className="text-2xl mb-2">⚠️</div>
+            <div className="text-2xl mb-2">!</div>
             <div>{this.props.fallbackLabel || 'Widget failed to load'}</div>
           </div>
         </div>

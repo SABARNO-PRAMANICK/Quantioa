@@ -197,12 +197,12 @@ export default function Home() {
             viewport={{ once: true, margin: "-100px" }}
           >
             {[
-              { icon: "🧠", title: "Quantitative Analysis", desc: "Proprietary models evaluate broad market factors systematically to identify statistical probabilities and execute upon aligned scenarios." },
-              { icon: "📡", title: "Data Ingestion pipeline", desc: "Robust information processing ensures our algorithms remain synchronized with shifting market conditions, enabling rapid analytical adaptation." },
-              { icon: "🛡️", title: "Comprehensive Risk Control", desc: "Integrated risk parameters dynamically manage market exposure, strictly enforcing predefined safeguards to protect capital under varying regimes." },
-              { icon: "📊", title: "Adaptive Intelligence", desc: "Heuristics continuously adjust to newly normalized data, ensuring execution directives remain relevant in an evolving landscape." },
-              { icon: "⚡", title: "Optimized Routing", desc: "Advanced logistics govern order placement, prioritizing fill quality while seeking to eliminate operational friction and slippage." },
-              { icon: "🏛️", title: "Strict Accountability", desc: "Constructed with adherence to established compliance standards, delivering transparent operational workflows and rigorous internal auditing." }
+              { icon: "Q", title: "Quantitative Analysis", desc: "Proprietary models evaluate broad market factors systematically to identify statistical probabilities and execute upon aligned scenarios." },
+              { icon: "D", title: "Data Ingestion pipeline", desc: "Robust information processing ensures our algorithms remain synchronized with shifting market conditions, enabling rapid analytical adaptation." },
+              { icon: "R", title: "Comprehensive Risk Control", desc: "Integrated risk parameters dynamically manage market exposure, strictly enforcing predefined safeguards to protect capital under varying regimes." },
+              { icon: "A", title: "Adaptive Intelligence", desc: "Heuristics continuously adjust to newly normalized data, ensuring execution directives remain relevant in an evolving landscape." },
+              { icon: "O", title: "Optimized Routing", desc: "Advanced logistics govern order placement, prioritizing fill quality while seeking to eliminate operational friction and slippage." },
+              { icon: "S", title: "Strict Accountability", desc: "Constructed with adherence to established compliance standards, delivering transparent operational workflows and rigorous internal auditing." }
             ].map((feat, i) => (
               <motion.div key={i} className={styles.featureCard} variants={itemVariants} whileHover={{ y: -10, scale: 1.02 }}>
                 <div className={styles.featureIcon}>{feat.icon}</div>

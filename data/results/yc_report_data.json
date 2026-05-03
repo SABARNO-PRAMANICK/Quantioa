@@ -3,7 +3,7 @@
   "scenarios": [
     {
       "scenario": "bear_2022",
-      "description": "2022 Rate Hike Bear Market (Jun-Oct 2022)",
+      "description": "2022 Rate Hike Bear Market (Jun 2022)",
       "market_return_pct": -10.0,
       "hivemind_return_pct": -0.0057,
       "alpha_pct": 9.9943,

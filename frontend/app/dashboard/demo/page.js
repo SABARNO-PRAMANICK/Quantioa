@@ -15,20 +15,15 @@ const SCENARIOS = {
     start: "2026-03-02",
     end: "2026-04-15"
   },
-  q4_2023_bull: {
-    label: "Q4 2023 Bull (Oct-Dec 2023)",
-    start: "2023-10-03",
-    end: "2023-12-29"
-  },
   election_2024: {
     label: "2024 Election Rally (Nov-Dec)",
     start: "2024-11-01",
     end: "2024-12-30"
   },
   bear_2022: {
-    label: "2022 Rate Hike Bear (Jun-Oct)",
+    label: "2022 Rate Hike Bear (Jun 2022)",
     start: "2022-06-01",
-    end: "2022-10-31"
+    end: "2022-06-30"
   }
 };
 
@@ -110,7 +105,7 @@ export default function LiveDemoPage() {
         if (parsed.stats) setFinalStats(parsed.stats);
         setAiLogs(prev => [...prev, {
           time: new Date().toLocaleTimeString(), level: "info",
-          msg: "✅ DEMO COMPLETE — See Investor Scorecard below.",
+          msg: "DEMO COMPLETE — See Investor Scorecard below.",
         }]);
       } else {
         setAiLogs(prev => [...prev, {
@@ -127,7 +122,7 @@ export default function LiveDemoPage() {
       currentPeakRef.current = parsed.capital;
       setAiLogs(prev => [...prev, {
         time: new Date().toLocaleTimeString(), level: "info",
-        msg: `Loaded configuration for ${parsed.symbol} | Capital ₹${Number(parsed.capital).toLocaleString('en-IN')} | AI: ${parsed.ai_enabled ? "✅ LangGraph" : "⚠️ Technical Only"}`,
+        msg: `Loaded configuration for ${parsed.symbol} | Capital ${Number(parsed.capital).toLocaleString('en-IN')} | AI: ${parsed.ai_enabled ? "LangGraph Active" : "Technical Only"}`,
       }]);
     });
 
@@ -154,8 +149,8 @@ export default function LiveDemoPage() {
       const parsed = JSON.parse(e.data);
       // Extract instrument info from sizing log
       const msg = parsed.message || "";
-      if (msg.startsWith("📐 Position sizing:")) {
-        setMetrics(prev => ({ ...prev, posSize: msg.replace("📐 Position sizing: ", "") }));
+      if (msg.startsWith("Position sizing:") || msg.startsWith("\uD83D\uDCD0 Position sizing:")) {
+        setMetrics(prev => ({ ...prev, posSize: msg.replace(/^(\uD83D\uDCD0 )?Position sizing: /, "") }));
       }
       setAiLogs(prev => {
         const next = [...prev, {
@@ -193,7 +188,7 @@ export default function LiveDemoPage() {
       setStatus("Error");
       setAiLogs(prev => [...prev, {
         time: new Date().toLocaleTimeString(), level: "warn",
-        msg: "⚠️ Connection to backtest engine lost.",
+        msg: "Connection to backtest engine lost.",
       }]);
       es.close();
     };
@@ -204,7 +199,7 @@ export default function LiveDemoPage() {
     setStatus("Stopped");
     setAiLogs(prev => [...prev, {
       time: new Date().toLocaleTimeString(), level: "warn",
-      msg: "🛑 Simulation halted manually.",
+      msg: "Simulation halted manually.",
     }]);
   };
 
@@ -221,7 +216,7 @@ export default function LiveDemoPage() {
       {/* ── HEADER ─────────────────────────────────────────────────────────────── */}
       <header className={styles.header}>
         <div>
-          <h1 className={styles.title}>⚡ AI Portfolio Manager — Live Backtest</h1>
+          <h1 className={styles.title}>AI Portfolio Manager — Live Backtest</h1>
           <p className={styles.subtitle}>
             NIFTY50 Futures · NSE_FO · LangGraph Multi-Agent · SSE Streaming · Kelly Criterion Sizing
           </p>
@@ -256,7 +251,7 @@ export default function LiveDemoPage() {
           {status === "Running"
             ? <button className={`${styles.btn} ${styles.btnDanger}`} onClick={stopSimulation}>Halt</button>
             : <button className={`${styles.btn} ${styles.btnPrimary}`} onClick={startSimulation}>
-                {status === "Idle" ? "▶ Launch AI Simulation" : "🔄 Rerun"}
+                {status === "Idle" ? "Launch AI Simulation" : "Rerun"}
               </button>
           }
           <span className={`${styles.badge} ${styles["status" + status]}`}>{status}</span>
@@ -303,7 +298,7 @@ export default function LiveDemoPage() {
         {/* Column 1: Equity Curve */}
         <div className={`${styles.panel} ${styles.chartPanel}`}>
           <div className={styles.panelHeader}>
-            <span>📈 Real-Time Equity Curve</span>
+            <span>Real-Time Equity Curve</span>
             <span className={styles.panelMeta}>
               NIFTY50 FUT · {dateStart} → {dateEnd}
             </span>
@@ -338,7 +333,7 @@ export default function LiveDemoPage() {
         {/* Column 2: AI Terminal */}
         <div className={`${styles.panel} ${styles.terminalPanel}`}>
           <div className={styles.terminalHeader}>
-            <span>🧠 LangGraph Portfolio Manager Console</span>
+            <span>LangGraph Portfolio Manager Console</span>
             <span className={styles.terminalMeta}>{aiLogs.length} events</span>
           </div>
           <div className={styles.terminalBody}>
@@ -357,7 +352,7 @@ export default function LiveDemoPage() {
           {finalStats ? (
             <>
               <div className={styles.panelHeader}>
-                <span>🏆 Investor Scorecard</span>
+                <span>Investor Scorecard</span>
                 <span className={styles.panelMeta}>Final Results</span>
               </div>
               <div className={styles.scorecardBody}>
@@ -381,7 +376,7 @@ export default function LiveDemoPage() {
           ) : (
             <>
               <div className={styles.panelHeader}>
-                <span>⚡ Live Trade Feed</span>
+                <span>Live Trade Feed</span>
                 <span className={styles.panelMeta}>{trades.length} executions</span>
               </div>
               <div className={styles.tradeBody}>

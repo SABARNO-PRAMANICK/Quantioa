@@ -55,7 +55,7 @@ export function PreMarketNudge() {
       <div key={brokerName} className={styles.nudgeBanner}>
         <AlertCircle size={18} className={styles.icon} />
         <div>
-          ⚠️ Your {brokerName.charAt(0).toUpperCase() + brokerName.slice(1)} session expired at {timeStr}.{" "}
+          Your {brokerName.charAt(0).toUpperCase() + brokerName.slice(1)} session expired at {timeStr}.{" "}
           <button className={styles.linkBtn} onClick={() => handleReconnect(brokerName)}>
             Click here to reconnect
           </button>{" "}
