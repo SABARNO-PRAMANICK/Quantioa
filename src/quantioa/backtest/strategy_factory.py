@@ -103,6 +103,10 @@ class StrategyFactory:
         elif logic_type == LogicType.AI_SIGNAL:
             from quantioa.backtest.ai_strategy import AISignalStrategy
             return AISignalStrategy(config, **kwargs)
+        elif logic_type == LogicType.CUSTOM:
+            # Return None so the TradingLoop falls back to the native SignalGenerator
+            # which contains OFI, Regime, and Sentiment components.
+            return None
         else:
             logger.warning(f"Unimplemented logic type {logic_type}. Falling back to Base.")
             return IndicatorCrossStrategy(config)

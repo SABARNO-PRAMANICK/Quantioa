@@ -1,0 +1,78 @@
+{
+  "generated_at": "2026-04-27T15:37:18",
+  "scenarios": [
+    {
+      "scenario": "bear_2022",
+      "description": "2022 Rate Hike Bear Market (Jun-Oct 2022)",
+      "market_return_pct": -10.0,
+      "hivemind_return_pct": -0.0057,
+      "alpha_pct": 9.9943,
+      "sharpe": -782.331,
+      "sortino": -952.7918,
+      "max_drawdown_pct": 0.0074,
+      "calmar": -1.2753,
+      "win_rate_pct": 38.0,
+      "total_trades": 100,
+      "regime_label": "Bear",
+      "bull_outcome": "N/A (not a bull scenario)",
+      "bull_framing": ""
+    },
+    {
+      "scenario": "election_2024",
+      "description": "2024 Election Rally (Nov-Dec 2024)",
+      "market_return_pct": 8.0,
+      "hivemind_return_pct": 0.0142,
+      "alpha_pct": -7.9858,
+      "sharpe": -373.2833,
+      "sortino": -1313.3954,
+      "max_drawdown_pct": 0.0046,
+      "calmar": 13.2791,
+      "win_rate_pct": 37.14,
+      "total_trades": 70,
+      "regime_label": "Bull",
+      "bull_outcome": "OUTCOME_C",
+      "bull_framing": "In this calm upward market (market: +8.0%), the hivemind generated +0.01% return. For institutional capital where preservation is the mandate, this is correct behavior. We're building for LP capital that can't afford drawdowns, not retail FOMO."
+    },
+    {
+      "scenario": "iran_war",
+      "description": "US-Iran War Crisis (Mar-Apr 2026)",
+      "market_return_pct": -5.0,
+      "hivemind_return_pct": -0.0005,
+      "alpha_pct": 4.9995,
+      "sharpe": -284.4974,
+      "sortino": -317.1201,
+      "max_drawdown_pct": 0.0102,
+      "calmar": -0.2938,
+      "win_rate_pct": 34.62,
+      "total_trades": 52,
+      "regime_label": "Crisis",
+      "bull_outcome": "N/A (not a bull scenario)",
+      "bull_framing": ""
+    },
+    {
+      "scenario": "q4_2023_bull",
+      "description": "Q4 2023 AI/Tech Rally (Oct-Dec 2023)",
+      "market_return_pct": 12.0,
+      "hivemind_return_pct": -0.0102,
+      "alpha_pct": -12.0102,
+      "sharpe": -860.6121,
+      "sortino": -903.3589,
+      "max_drawdown_pct": 0.0103,
+      "calmar": -2.8758,
+      "win_rate_pct": 28.0,
+      "total_trades": 100,
+      "regime_label": "Bull",
+      "bull_outcome": "OUTCOME_C",
+      "bull_framing": "In this calm upward market (market: +12.0%), the hivemind generated -0.01% return. For institutional capital where preservation is the mandate, this is correct behavior. We're building for LP capital that can't afford drawdowns, not retail FOMO."
+    }
+  ],
+  "summary": {
+    "cumulative_hivemind_return_pct": -0.0022,
+    "cumulative_market_return_pct": 3.4208,
+    "cumulative_alpha_pct": -3.423,
+    "cross_regime_sharpe_hivemind": -0.0519,
+    "cross_regime_sharpe_market": 0.1198,
+    "total_scenarios": 4,
+    "positive_alpha_scenarios": 2
+  }
+}

@@ -23,9 +23,22 @@ class BacktestRunner:
         self.friction_model = FrictionModel(commission_model)
         self.metrics_calculator = MetricsCalculator()
 
-    async def run(self, source: DataSource, strategy_config: Dict[str, Any], redis_url: str = None, user_id: str = "backtest_user") -> BacktestReport:
+    async def run(self, source: DataSource, strategy_config: Dict[str, Any], redis_url: str = None, user_id: str = "backtest_user", sentiment_preseed: Dict[str, Any] | None = None) -> BacktestReport:
         """
         Executes a full backtest against the provided DataSource.
+        
+        Args:
+            source: Historical data source providing MarketEvents.
+            strategy_config: Strategy configuration dict.
+            redis_url: Optional Redis URL for AI strategy.
+            user_id: User ID for AI strategy.
+            sentiment_preseed: Optional dict with pre-seeded sentiment data
+                               for the backtest period. If provided, stores
+                               in the TradingLoop's SentimentCache so the
+                               SentimentReader returns period-appropriate data
+                               instead of neutral fallback. Expected keys:
+                               score, confidence, summary, headlines, factors,
+                               risks, catalysts.
         """
         symbol = strategy_config.get("symbol", "UNKNOWN")
         strategy_id = strategy_config.get("strategy_id", "DEFAULT")
@@ -50,6 +63,23 @@ class BacktestRunner:
             trade_quantity=strategy_config.get("trade_qty", 1),
             strategy=strategy
         )
+
+        # ── Pre-seed sentiment for historical backtesting ──────────────────
+        # Injects period-appropriate sentiment into the TradingLoop's cache
+        # so the SentimentReader returns contextually correct data instead
+        # of defaulting to neutral (score=0.0, available=False).
+        if sentiment_preseed:
+            await loop.sentiment_cache.connect()
+            await loop.sentiment_cache.store(symbol, {
+                **sentiment_preseed,
+                "source": "backtest_preseed",
+                "mode": "historical",
+            })
+            logger.info(
+                "📰 Pre-seeded sentiment: score=%.2f, confidence=%.2f",
+                sentiment_preseed.get("score", 0),
+                sentiment_preseed.get("confidence", 0),
+            )
 
         # Track equity curve over time
         equity_curve: Dict[datetime, float] = {}

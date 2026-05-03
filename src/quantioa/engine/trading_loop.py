@@ -130,12 +130,14 @@ class TradingLoop:
         daily_loss_pct: float = 2.0,
         execution_manager: ExecutionManager | None = None,
         strategy=None,
+        ai_mode: bool = False,
     ) -> None:
         self.broker = broker
         self.symbol = symbol
         self.capital = capital
         self.trade_qty = trade_quantity
         self.strategy = strategy
+        self.ai_mode = ai_mode
 
         # Components
         self.indicators = StreamingIndicatorSuite()
@@ -214,24 +216,30 @@ class TradingLoop:
         if self._in_position:
             stop_hit = self.risk.check_position(tick.symbol, tick.close, atr)
             if stop_hit:
+                side_before = self._position_side
                 pnl = await self._close_position(tick, reason="STOP_LOSS")
                 # ── Post-close lockout: block ALL new entries for 50 ticks ──
                 self._post_close_lockout = 50
                 result["action"] = "STOPPED"
+                result["side"] = side_before
                 result["pnl"] = pnl
                 self.stats.stops_hit += 1
                 return result
 
             # Check for native exit signal (opposite direction)
-            signal = await self._generate_signal(ind_values, tick)
-            if self._should_exit(signal):
-                pnl = await self._close_position(tick, reason="SIGNAL_EXIT")
-                # ── Post-close lockout: block ALL new entries for 50 ticks ──
-                self._post_close_lockout = 50
-                result["action"] = "EXIT"
-                result["pnl"] = pnl
-                result["signal"] = signal
-                return result
+            # Bypass native exits if AI mode is active so AI has full control
+            if not getattr(self, "ai_mode", False):
+                signal = await self._generate_signal(ind_values, tick)
+                if self._should_exit(signal):
+                    side_before = self._position_side
+                    pnl = await self._close_position(tick, reason="SIGNAL_EXIT")
+                    # ── Post-close lockout: block ALL new entries for 50 ticks ──
+                    self._post_close_lockout = 50
+                    result["action"] = "EXIT"
+                    result["side"] = side_before
+                    result["pnl"] = pnl
+                    result["signal"] = signal
+                    return result
 
             result["action"] = "HOLD_POSITION"
             return result
@@ -250,6 +258,12 @@ class TradingLoop:
 
         # 5. Skip if HOLD
         if _sig_val(signal.signal) == "HOLD":
+            return result
+
+        # 5.5 Block native entries if AI mode is active
+        # This prevents the native engine from hijacking the execution pipeline
+        if getattr(self, "ai_mode", False):
+            result["action"] = "AI_ESCALATION"
             return result
 
         # 6. Confirm trade
@@ -448,8 +462,8 @@ class TradingLoop:
                 metrics.broker_latency_ms, tick.symbol,
             )
 
-        # Apply 0.05% institutional slippage penalty on entry
-        slippage_factor = 1.0005 if side == TradeSide.LONG else 0.9995
+        # Apply 0.005% institutional slippage penalty on entry
+        slippage_factor = 1.00005 if side == TradeSide.LONG else 0.99995
         self._entry_price = tick.close * slippage_factor
         
         self._in_position = True
@@ -458,7 +472,7 @@ class TradingLoop:
         self._entry_tick_idx = self.stats.ticks_processed
         self._trade_counter += 1
 
-        natr = ind_values.get("natr", 0.0)
+        natr = (atr / tick.close * 100) if tick.close > 0 else 0.0
         # Register with risk framework using the actual slipped price and live NATR
         self.risk.register_position(tick.symbol, side.value, self._entry_price, atr, custom_sl, custom_tp, natr=natr)
 
@@ -467,13 +481,13 @@ class TradingLoop:
         # Use _current_qty (actual opened qty) — not trade_qty (the ceiling)
         close_qty = self._current_qty if self._current_qty > 0 else self.trade_qty
         
-        # Apply 0.05% institutional slippage penalty on exit
+        # Apply 0.005% institutional slippage penalty on exit
         if self._position_side == "LONG":
-            exit_price = tick.close * 0.9995  # selling to close = filled lower
+            exit_price = tick.close * 0.99995  # selling to close = filled lower
             pnl = (exit_price - self._entry_price) * close_qty
             side = TradeSide.SHORT
         else:
-            exit_price = tick.close * 1.0005  # buying to close = filled higher
+            exit_price = tick.close * 1.00005  # buying to close = filled higher
             pnl = (self._entry_price - exit_price) * close_qty
             side = TradeSide.LONG
 

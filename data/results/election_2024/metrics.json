@@ -1,0 +1,28 @@
+{
+  "scenario": "election_2024",
+  "description": "2024 Election Rally (Nov-Dec 2024)",
+  "expected_regime": "MARKUP / BULL",
+  "market_direction": "BULL_UP",
+  "capital": 10000000.0,
+  "start_time": "2024-11-01 18:00:00",
+  "end_time": "2024-12-30 15:27:00",
+  "sentiment_preseed": {
+    "score": 0.45,
+    "confidence": 0.75,
+    "summary": "Moderately bullish on post-election policy continuity and reform momentum. Markets pricing in stable governance and infrastructure spending. FII flows mixed but DII absorption strong. Institutional bias: cautiously BUY."
+  },
+  "metrics": {
+    "total_return_pct": 0.0142,
+    "cagr": 0.0606,
+    "sharpe_ratio": -373.2833,
+    "sortino_ratio": -1313.3954,
+    "max_drawdown_pct": 0.0046,
+    "calmar_ratio": 13.2791,
+    "win_rate_pct": 37.14,
+    "profit_factor": 1.9951,
+    "expectancy": 20.27,
+    "total_trades": 70,
+    "max_consecutive_losses": 8,
+    "risk_of_ruin_pct": 100.0
+  }
+}

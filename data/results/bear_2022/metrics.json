@@ -1,0 +1,28 @@
+{
+  "scenario": "bear_2022",
+  "description": "2022 Rate Hike Bear Market (Jun-Oct 2022)",
+  "expected_regime": "MARKDOWN / BEAR",
+  "market_direction": "BEAR_DOWN",
+  "capital": 10000000.0,
+  "start_time": "2022-06-01 09:09:00",
+  "end_time": "2022-10-31 15:27:00",
+  "sentiment_preseed": {
+    "score": -0.4,
+    "confidence": 0.85,
+    "summary": "Bearish sentiment on aggressive global rate hikes and inflation fears. US Fed raising 75bps per meeting. FII outflows sustained and heavy. DII providing floor but unable to reverse trend. Institutional bias: REDUCE, hedge downside."
+  },
+  "metrics": {
+    "total_return_pct": -0.0057,
+    "cagr": -0.0095,
+    "sharpe_ratio": -782.331,
+    "sortino_ratio": -952.7918,
+    "max_drawdown_pct": 0.0074,
+    "calmar_ratio": -1.2753,
+    "win_rate_pct": 38.0,
+    "profit_factor": 1.0295,
+    "expectancy": 0.49,
+    "total_trades": 100,
+    "max_consecutive_losses": 7,
+    "risk_of_ruin_pct": 100.0
+  }
+}

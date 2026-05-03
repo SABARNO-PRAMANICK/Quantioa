@@ -1,0 +1,28 @@
+{
+  "scenario": "iran_war",
+  "description": "US-Iran War Crisis (Mar-Apr 2026)",
+  "expected_regime": "MARKDOWN / CRISIS",
+  "market_direction": "CRISIS_DOWN",
+  "capital": 10000000.0,
+  "start_time": "2026-03-02 09:15:00",
+  "end_time": "2026-04-15 15:27:00",
+  "sentiment_preseed": {
+    "score": -0.7,
+    "confidence": 0.9,
+    "summary": "Extreme bearish sentiment due to US-Iran military conflict. Global risk-off triggered aggressive FII selling across emerging markets. Brent crude spiked above $100, INR weakened sharply. NIFTY futures at steep discount. Institutional bias: SELL."
+  },
+  "metrics": {
+    "total_return_pct": -0.0005,
+    "cagr": -0.003,
+    "sharpe_ratio": -284.4974,
+    "sortino_ratio": -317.1201,
+    "max_drawdown_pct": 0.0102,
+    "calmar_ratio": -0.2938,
+    "win_rate_pct": 34.62,
+    "profit_factor": 1.0605,
+    "expectancy": 2.28,
+    "total_trades": 52,
+    "max_consecutive_losses": 6,
+    "risk_of_ruin_pct": 100.0
+  }
+}

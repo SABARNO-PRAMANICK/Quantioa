@@ -1,0 +1,86 @@
+{
+  "q4_2023_bull": {
+    "scenario": "q4_2023_bull",
+    "description": "Q4 2023 AI/Tech Rally (Oct-Dec 2023)",
+    "expected_regime": "MARKUP / BULL",
+    "market_direction": "BULL_UP",
+    "capital": 10000000.0,
+    "start_time": "2023-10-03 09:15:00",
+    "end_time": "2023-12-29 15:27:00",
+    "sentiment_preseed": {
+      "score": 0.5,
+      "confidence": 0.8,
+      "summary": "Bullish momentum driven by AI/tech rally and strong Q2 earnings. FII flows turning positive after months of selling. RBI on hold. NIFTY approaching all-time highs with broad sectoral participation. Institutional bias: BUY on dips."
+    },
+    "metrics": {
+      "total_return_pct": -0.0102,
+      "cagr": -0.0295,
+      "sharpe_ratio": -860.6121,
+      "sortino_ratio": -903.3589,
+      "max_drawdown_pct": 0.0103,
+      "calmar_ratio": -2.8758,
+      "win_rate_pct": 28.0,
+      "profit_factor": 0.5192,
+      "expectancy": -8.74,
+      "total_trades": 100,
+      "max_consecutive_losses": 13,
+      "risk_of_ruin_pct": 100.0
+    }
+  },
+  "election_2024": {
+    "scenario": "election_2024",
+    "description": "2024 Election Rally (Nov-Dec 2024)",
+    "expected_regime": "MARKUP / BULL",
+    "market_direction": "BULL_UP",
+    "capital": 10000000.0,
+    "start_time": "2024-11-01 18:00:00",
+    "end_time": "2024-12-30 15:27:00",
+    "sentiment_preseed": {
+      "score": 0.45,
+      "confidence": 0.75,
+      "summary": "Moderately bullish on post-election policy continuity and reform momentum. Markets pricing in stable governance and infrastructure spending. FII flows mixed but DII absorption strong. Institutional bias: cautiously BUY."
+    },
+    "metrics": {
+      "total_return_pct": 0.0142,
+      "cagr": 0.0606,
+      "sharpe_ratio": -373.2833,
+      "sortino_ratio": -1313.3954,
+      "max_drawdown_pct": 0.0046,
+      "calmar_ratio": 13.2791,
+      "win_rate_pct": 37.14,
+      "profit_factor": 1.9951,
+      "expectancy": 20.27,
+      "total_trades": 70,
+      "max_consecutive_losses": 8,
+      "risk_of_ruin_pct": 100.0
+    }
+  },
+  "bear_2022": {
+    "scenario": "bear_2022",
+    "description": "2022 Rate Hike Bear Market (Jun-Oct 2022)",
+    "expected_regime": "MARKDOWN / BEAR",
+    "market_direction": "BEAR_DOWN",
+    "capital": 10000000.0,
+    "start_time": "2022-06-01 09:09:00",
+    "end_time": "2022-10-31 15:27:00",
+    "sentiment_preseed": {
+      "score": -0.4,
+      "confidence": 0.85,
+      "summary": "Bearish sentiment on aggressive global rate hikes and inflation fears. US Fed raising 75bps per meeting. FII outflows sustained and heavy. DII providing floor but unable to reverse trend. Institutional bias: REDUCE, hedge downside."
+    },
+    "metrics": {
+      "total_return_pct": -0.0057,
+      "cagr": -0.0095,
+      "sharpe_ratio": -782.331,
+      "sortino_ratio": -952.7918,
+      "max_drawdown_pct": 0.0074,
+      "calmar_ratio": -1.2753,
+      "win_rate_pct": 38.0,
+      "profit_factor": 1.0295,
+      "expectancy": 0.49,
+      "total_trades": 100,
+      "max_consecutive_losses": 7,
+      "risk_of_ruin_pct": 100.0
+    }
+  }
+}

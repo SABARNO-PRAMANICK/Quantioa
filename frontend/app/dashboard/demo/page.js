@@ -8,27 +8,29 @@ import {
 import styles from "./page.module.css";
 import { getToken } from "../../lib/auth";
 
-// ── Data bounds for the available NIFTY Futures CSV ─────────────────────────
-// Data file: NSE_FO_NIFTY_FUT_1m_20260301_to_20260411.csv
-const DATA_START = "2026-03-02";
-const DATA_END   = "2026-04-10";
-
-// Duration → [startDate, endDate] relative to DATA_START
-function getDateRange(duration) {
-  const base = new Date(DATA_START);
-  const end  = new Date(DATA_END);
-
-  if (duration === "1M") {
-    const s = new Date(base);
-    const e = new Date(base);
-    e.setDate(e.getDate() + 30);
-    return [s.toISOString().slice(0, 10), (e > end ? end : e).toISOString().slice(0, 10)];
+// ── Scenario definitions ────────────────────────────────────────────────────────
+const SCENARIOS = {
+  iran_war: {
+    label: "US-Iran War (Mar 2026)",
+    start: "2026-03-02",
+    end: "2026-04-15"
+  },
+  q4_2023_bull: {
+    label: "Q4 2023 Bull (Oct-Dec 2023)",
+    start: "2023-10-03",
+    end: "2023-12-29"
+  },
+  election_2024: {
+    label: "2024 Election Rally (Nov-Dec)",
+    start: "2024-11-01",
+    end: "2024-12-30"
+  },
+  bear_2022: {
+    label: "2022 Rate Hike Bear (Jun-Oct)",
+    start: "2022-06-01",
+    end: "2022-10-31"
   }
-  if (duration === "all") {
-    return [DATA_START, DATA_END];
-  }
-  return [DATA_START, DATA_END];
-}
+};
 
 // ── Equity Y-axis formatter ──────────────────────────────────────────────────
 function fmtEquity(v) {
@@ -61,7 +63,7 @@ export default function LiveDemoPage() {
   const [capitalInput, setCapitalInput] = useState(10_000_000);
   const [activeCapital, setActiveCapital] = useState(10_000_000);
   const [timeframe, setTimeframe]     = useState("3m");
-  const [duration, setDuration]       = useState("1M");
+  const [scenarioId, setScenarioId]   = useState("iran_war");
   const [finalStats, setFinalStats]   = useState(null);
 
   const currentPeakRef = useRef(10_000_000);
@@ -89,7 +91,10 @@ export default function LiveDemoPage() {
     currentPeakRef.current = capitalInput;
     setActiveCapital(capitalInput);
 
-    const [startDate, endDate] = getDateRange(duration);
+    const activeScenario = SCENARIOS[scenarioId];
+    const startDate = activeScenario.start;
+    const endDate = activeScenario.end;
+
     const token = getToken();
     const url = `http://localhost:8000/api/v1/backtest/stream?token=${token}&timeframe=${timeframe}&capital=${capitalInput}&start_date=${startDate}&end_date=${endDate}`;
 
@@ -206,7 +211,9 @@ export default function LiveDemoPage() {
   // ── Derived display values ─────────────────────────────────────────────────
   const liveEquity = activeCapital * (1 + metrics.return / 100);
   const pnlColor   = metrics.return >= 0 ? styles.textGreen : styles.textRed;
-  const [dateStart, dateEnd] = getDateRange(duration);
+  const activeScenario = SCENARIOS[scenarioId];
+  const dateStart = activeScenario.start;
+  const dateEnd = activeScenario.end;
 
   return (
     <div className={styles.container}>
@@ -238,11 +245,12 @@ export default function LiveDemoPage() {
             </select>
           </div>
           <div className={styles.inputGroup}>
-            <label className={styles.inputLabel}>Duration</label>
-            <select className={styles.select} value={duration}
-              onChange={(e) => setDuration(e.target.value)} disabled={status === "Running"}>
-              <option value="1M">1 Month · Mar 2026</option>
-              <option value="all">Full Dataset · Mar–Apr 2026</option>
+            <label className={styles.inputLabel}>Scenario</label>
+            <select className={styles.select} value={scenarioId}
+              onChange={(e) => setScenarioId(e.target.value)} disabled={status === "Running"}>
+              {Object.entries(SCENARIOS).map(([id, s]) => (
+                 <option key={id} value={id}>{s.label}</option>
+              ))}
             </select>
           </div>
           {status === "Running"

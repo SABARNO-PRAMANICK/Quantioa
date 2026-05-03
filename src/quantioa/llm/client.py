@@ -35,36 +35,22 @@ _model_cluster = [
     {
         "model_name": "alpha-generator-fallback-1",
         "litellm_params": {
-            "model": "openrouter/arcee-ai/trinity-large-thinking",
+            "model": "openrouter/x-ai/grok-4.3",
             "api_key": settings.openrouter_api_key,
         }
     },
     {
         "model_name": "alpha-generator-fallback-2",
         "litellm_params": {
-            "model": "gemini/gemini-3.1-flash-lite-preview",
-            "api_key": settings.gemini_api_key,
+            "model": "openrouter/x-ai/grok-4.20",
+            "api_key": settings.openrouter_api_key,
         }
     },
     {
         "model_name": "alpha-generator-fallback-3",
         "litellm_params": {
-            "model": "gemini/gemini-3-flash-preview",
-            "api_key": settings.gemini_api_key,
-        }
-    },
-    {
-        "model_name": "alpha-generator-fallback-4",
-        "litellm_params": {
-            "model": "groq/openai/gpt-oss-120b",
-            "api_key": settings.groq_api_key,
-        }
-    },
-    {
-        "model_name": "alpha-generator-fallback-5",
-        "litellm_params": {
-            "model": "groq/llama-3.3-70b-versatile",
-            "api_key": settings.groq_api_key,
+            "model": "openrouter/qwen/qwen3.6-max-preview",
+            "api_key": settings.openrouter_api_key,
         }
     },
     {
@@ -80,13 +66,13 @@ _model_cluster = [
 quant_router = Router(
     model_list=_model_cluster,
     fallbacks=[
-        {"google/gemini-3.1-flash-lite-preview": [
-            "alpha-generator-fallback-1", 
-            "alpha-generator-fallback-2",
-            "alpha-generator-fallback-3",
-            "alpha-generator-fallback-4",
-            "alpha-generator-fallback-5"
-        ]}
+        {
+            "alpha-generator-primary": [
+                "alpha-generator-fallback-1",
+                "alpha-generator-fallback-2",
+                "alpha-generator-fallback-3", 
+            ]
+        }
     ],
     num_retries=3,
     retry_after=5,  # Exponential backoff base

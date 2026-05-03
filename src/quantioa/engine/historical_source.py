@@ -149,6 +149,7 @@ class HistoricalDataSource(DataSource):
             self._df = self._load()
 
         for _, row in self._df.iterrows():
+            raw_vol = float(row.get("volume", 0.0))
             yield MarketEvent(
                 symbol=self.symbol,
                 timestamp=float(row["_ts_epoch"]),
@@ -156,7 +157,7 @@ class HistoricalDataSource(DataSource):
                 high=float(row["high"]),
                 low=float(row["low"]),
                 close=float(row["close"]),
-                volume=float(row.get("volume", 0)),
+                volume=raw_vol if raw_vol > 0 else 1.0,
                 is_historical=True,
             )
 

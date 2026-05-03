@@ -177,14 +177,10 @@ class SignalGenerator:
         score = 0.0
         n = 0
 
-        # RSI
+        # RSI (Trend-following momentum model)
         rsi = ind.get("rsi", 50)
-        if rsi < 30:
-            score += 1.0  # oversold → buy signal
-        elif rsi > 70:
-            score -= 1.0  # overbought → sell signal
-        else:
-            score += (50 - rsi) / 50  # scaled between -0.4 and +0.4
+        # Institutional trend-following treats RSI>70 as strong momentum, not reflex reversal
+        score += max(-1.0, min((rsi - 50) / 20.0, 1.0))
         n += 1
 
         # MACD histogram
@@ -195,20 +191,21 @@ class SignalGenerator:
             score += max(macd_hist / 5.0, -1.0)
         n += 1
 
-        # EMA crossover
+        # EMA crossover (Scale up percentage difference so 0.1% spread is meaningful)
         ema_9 = ind.get("ema_9", 0)
         ema_21 = ind.get("ema_21", 0)
         if ema_9 and ema_21:
-            cross = (ema_9 - ema_21) / ema_21 * 100 if ema_21 else 0
-            score += max(min(cross, 1.0), -1.0)
+            cross_pct = (ema_9 - ema_21) / ema_21 * 100
+            # Multiply by 10 so a 0.1% spread equals max 1.0 score
+            score += max(min(cross_pct * 10.0, 1.0), -1.0)
             n += 1
 
-        # Price vs VWAP
+        # Price vs VWAP (Scale up percentage difference)
         close = ind.get("close", 0)
         vwap = ind.get("vwap", 0)
         if close and vwap:
-            vwap_diff = (close - vwap) / vwap * 100 if vwap else 0
-            score += max(min(vwap_diff, 1.0), -1.0)
+            vwap_pct = (close - vwap) / vwap * 100
+            score += max(min(vwap_pct * 10.0, 1.0), -1.0)
             n += 1
 
         return score / max(n, 1)

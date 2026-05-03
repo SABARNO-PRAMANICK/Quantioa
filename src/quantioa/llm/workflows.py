@@ -73,6 +73,7 @@ class TradingDecisionState(TypedDict, total=False):
     risk_multiplier: float
     suggested_stop_loss: float | None
     suggested_target: float | None
+    authorized_invalidation_level: str | None  # AI-defined exit thesis
     
     final_signal: str                # from PM orchestrator
     confidence: float
@@ -106,19 +107,23 @@ async def node_macro_agent(state: TradingDecisionState) -> TradingDecisionState:
 
 async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionState:
     """Agent 2: Technical Quantitative Agent (LLM)
-    Evaluates the 4-layer confluence matrix dynamically.
-    Returns a strict base signal based on technical alignment.
+    Evaluates the 4-layer confluence matrix with CoT reasoning.
+    Returns a weighted signal + mandatory stop/target/invalidation params.
     """
     macro_state = state.get("macro_state", {})
     indicators = state.get("indicators", {})
+    sentiment_score = state.get("sentiment_score", 0.0)
 
     try:
         response = await chat_with_reasoning(
             messages=[
                 {"role": "system", "content": opt_prompts.SYSTEM},
-                {"role": "user", "content": opt_prompts.user_prompt(indicators, macro_state)},
+                {"role": "user", "content": opt_prompts.user_prompt(
+                    indicators, macro_state, sentiment_score=sentiment_score
+                )},
             ],
             enable_reasoning=True,
+            temperature=0.15,  # Optimal for sequential CoT: deterministic yet avoids loops
         )
 
         content = response["content"]
@@ -129,6 +134,10 @@ async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionSt
             "technical_signal": parsed.get("signal", "HOLD"),
             "technical_confidence": float(parsed.get("confidence", 0.0)),
             "technical_reasoning": parsed.get("reasoning", "No valid JSON reasoning emitted"),
+            # New: mandatory risk params forwarded to PM and execution layer
+            "suggested_stop_loss": parsed.get("suggested_stop_loss"),
+            "suggested_target": parsed.get("suggested_target"),
+            "authorized_invalidation_level": parsed.get("invalidation_condition"),
         }
     except Exception as e:
         logger.error("Technical Agent failed: %s", e)
