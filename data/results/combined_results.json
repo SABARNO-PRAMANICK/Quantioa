@@ -57,12 +57,12 @@
   },
   "bear_2022": {
     "scenario": "bear_2022",
-    "description": "2022 Rate Hike Bear Market (Jun 2022)",
+    "description": "2022 Rate Hike Bear Market (Jun 1-15 2022)",
     "expected_regime": "MARKDOWN / BEAR",
     "market_direction": "BEAR_DOWN",
     "capital": 10000000.0,
     "start_time": "2022-06-01 09:09:00",
-    "end_time": "2022-06-30 15:27:00",
+    "end_time": "2022-06-15 14:12:00",
     "sentiment_preseed": {
       "score": -0.4,
       "confidence": 0.85,

@@ -21,9 +21,9 @@ const SCENARIOS = {
     end: "2024-12-30"
   },
   bear_2022: {
-    label: "2022 Rate Hike Bear (Jun 2022)",
+    label: "2022 Rate Hike Bear (Jun 1-15)",
     start: "2022-06-01",
-    end: "2022-06-30"
+    end: "2022-06-15"
   }
 };
 
