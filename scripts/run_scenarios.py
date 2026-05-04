@@ -181,7 +181,7 @@ SCENARIOS = {
         },
     },
     "bear_2022": {
-        "description": "2022 Rate Hike Bear Market (Jun 2022)",
+        "description": "2022 Rate Hike Bear Market (Jun 1-15 2022)",
         "file_patterns": [
             "NSE_INDEX_Nifty_50_3m_2022-06-01_to_2022-10-31.csv",
             "NSE_INDEX_Nifty_50_3m_2022-06-01_to_2022-06-30.csv",
@@ -189,7 +189,7 @@ SCENARIOS = {
         "symbol": "NIFTY50",
         "capital": 10_000_000.0,
         "start_date": "2022-06-01",
-        "end_date": "2022-06-30",
+        "end_date": "2022-06-15",
         "expected_regime": "MARKDOWN / BEAR",
         "market_direction": "BEAR_DOWN",
         "sentiment": {

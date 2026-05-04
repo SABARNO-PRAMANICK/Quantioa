@@ -168,7 +168,7 @@ SCENARIOS = {
         "unit": "minutes",
         "interval": 3,
         "start": "2022-06-01",
-        "end": "2022-06-30",
+        "end": "2022-06-15",
         "description": "2022 Rate Hike Bear Market — NIFTY50 Index 3m",
     },
     "covid_crash": {
