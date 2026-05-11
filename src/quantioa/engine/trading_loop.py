@@ -171,6 +171,7 @@ class TradingLoop:
         self._ai_sar_cooldown = 0   # AI cannot SAR its own position for N ticks after entry
         self._current_qty: int = 0  # exact qty of the currently open position
         self._post_close_lockout: int = 0  # blocks ALL new entries for N ticks after ANY close
+        self._stop_lockout_ticks: int = 50  # configurable: main.py overrides for extreme bull
 
     async def process_tick(self, tick: MarketEvent) -> dict:
         """Process a single tick through the full pipeline."""
@@ -218,8 +219,8 @@ class TradingLoop:
             if stop_hit:
                 side_before = self._position_side
                 pnl = await self._close_position(tick, reason="STOP_LOSS")
-                # ── Post-close lockout: block ALL new entries for 50 ticks ──
-                self._post_close_lockout = 50
+                # ── Post-close lockout: block ALL new entries ──
+                self._post_close_lockout = self._stop_lockout_ticks
                 result["action"] = "STOPPED"
                 result["side"] = side_before
                 result["pnl"] = pnl
@@ -361,6 +362,7 @@ class TradingLoop:
         custom_qty: int | None = None,
         custom_sl: float | None = None,
         custom_tp: float | None = None,
+        is_extreme_bull: bool = False,
     ) -> None:
         """Open a new position using the ExecutionManager.
 
@@ -474,7 +476,7 @@ class TradingLoop:
 
         natr = (atr / tick.close * 100) if tick.close > 0 else 0.0
         # Register with risk framework using the actual slipped price and live NATR
-        self.risk.register_position(tick.symbol, side.value, self._entry_price, atr, custom_sl, custom_tp, natr=natr)
+        self.risk.register_position(tick.symbol, side.value, self._entry_price, atr, custom_sl, custom_tp, natr=natr, is_extreme_bull=is_extreme_bull)
 
     async def _close_position(self, tick: MarketEvent, reason: str = "") -> float:
         """Close current position and return P&L."""
