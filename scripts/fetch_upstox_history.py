@@ -147,6 +147,22 @@ SCENARIOS = {
         "end": "2026-04-15",
         "description": "Iran War Crisis — NIFTY50 Index 3m",
     },
+    "bull_scenario_1": {
+        "instrument": "NSE_INDEX|Nifty 50",
+        "unit": "minutes",
+        "interval": 3,
+        "start": "2025-08-01",
+        "end": "2025-09-15",
+        "description": "Extreme Bull 1 (Aug-Sep 2025) — NIFTY50 Index 3m",
+    },
+    "bull_scenario_2": {
+        "instrument": "NSE_INDEX|Nifty 50",
+        "unit": "minutes",
+        "interval": 3,
+        "start": "2023-11-01",
+        "end": "2024-01-15",
+        "description": "Extreme Bull 2 (Nov 2023-Jan 2024) — NIFTY50 Index 3m",
+    },
     "q4_2023_bull": {
         "instrument": "NSE_INDEX|Nifty 50",
         "unit": "minutes",

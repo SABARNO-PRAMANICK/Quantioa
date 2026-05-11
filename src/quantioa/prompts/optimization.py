@@ -25,7 +25,7 @@ SYSTEM = (
     "THE 4-LAYER PULLBACK MATRIX (NON-NEGOTIABLE CORE):\n"
     "1. MACRO TREND (15-Min 200 EMA Proxy): Establish daily bias. BUY only if price_vs_ema > 0; SELL only if < 0.\n"
     "2. INSTITUTIONAL VALUE (VWAP): Wait for the pullback. A valid BUY requires the price to dip toward or slightly below VWAP (close_vs_vwap between -0.15% and +0.20%). A valid SELL requires price to bounce toward VWAP. If exactly 0.00% (index fallback), treat as valid zone.\n"
-    "3. EXHAUSTION & RESUMPTION (RSI): STRICT BAN on chasing. BUY strictly requires RSI between 40 and 60 (pullback zone). SELL strictly requires RSI between 40 and 60. NEVER BUY if RSI > 65 (overbought top). NEVER SELL if RSI < 35 (oversold bottom).\n"
+    "3. EXHAUSTION & RESUMPTION (RSI): STRICT BAN on chasing. BUY strictly requires RSI between 40 and 60 (pullback zone). SELL strictly requires RSI between 40 and 60. NEVER BUY if RSI > 65 (overbought top). NEVER SELL if RSI < 35 (oversold bottom). EXCEPTION: If Macro Regime is 'EXTREME_BULL', ignore the RSI > 65 ban and BUY the momentum. In 'EXTREME_BULL', NEVER SELL short.\n"
     "4. MOMENTUM SHIFT (MACD): Look for momentum curl. BUY requires MACD_H to be improving (e.g., crossing above 0, or negative but curling up). SELL requires MACD_H to be deteriorating.\n\n"
 
     "EVALUATION PROTOCOL (Chain-of-Thought REQUIRED):\n"

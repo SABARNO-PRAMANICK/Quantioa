@@ -40,6 +40,7 @@ class StopLevel:
     atr_multiplier: float = 2.0
     highest_since_entry: float = 0.0
     lowest_since_entry: float = float("inf")
+    min_stop_distance_pct: float = 0.004
 
 
 class PositionRiskManager:
@@ -56,13 +57,13 @@ class PositionRiskManager:
         self._atr_multiplier = atr_multiplier
         self._stops: dict[str, StopLevel] = {}
 
-    def _apply_atr_floor(self, atr: float, entry_price: float, multiplier: float) -> float:
+    def _apply_atr_floor(self, atr: float, entry_price: float, multiplier: float, min_distance_pct: float = _MIN_STOP_DISTANCE_PCT) -> float:
         """Ensure the ATR-based stop distance is never smaller than the noise floor.
 
         Returns the effective ATR to use (may be larger than the raw ATR).
-        The floor guarantees: stop_distance >= 0.4% of entry_price.
+        The floor guarantees: stop_distance >= min_distance_pct of entry_price.
         """
-        min_distance = entry_price * _MIN_STOP_DISTANCE_PCT
+        min_distance = entry_price * min_distance_pct
         raw_distance = atr * multiplier
         if raw_distance < min_distance:
             # Back-solve: effective_atr = min_distance / multiplier
@@ -83,19 +84,28 @@ class PositionRiskManager:
         custom_stop_price: float | None = None,
         custom_target_price: float | None = None,
         natr: float = 0.0,
+        is_extreme_bull: bool = False,
     ) -> StopLevel:
         """Register a new position and set initial stop with Volatility Matrix native logic."""
-        # Baseline volatility mapping fallback
-        if natr > 0.20:
-            base_multiplier = 3.0    # CRISIS
-        elif natr > 0.15:
-            base_multiplier = 2.5    # ELEVATED
+        if is_extreme_bull:
+            base_multiplier = 5.0    # EXTREME BULL RUN - massive wide stop
+            min_pct = 0.012          # 1.2% floor (~250 pts on NIFTY) to survive extreme intraday chop
+            custom_target_price = None  # Force letting profits run indefinitely
+            custom_stop_price = None    # Force ignoring tight AI stops
+            logger.info("EXTREME_BULL active: Forcing 5.0x ATR wide trailing stop (1.2%% floor) and disabling AI tight stops/TPs.")
         else:
-            base_multiplier = 2.0    # CALM (Lower than the generic 3.5, enforces precision)
+            min_pct = _MIN_STOP_DISTANCE_PCT
+            # Baseline volatility mapping fallback
+            if natr > 0.20:
+                base_multiplier = 3.0    # CRISIS
+            elif natr > 0.15:
+                base_multiplier = 2.5    # ELEVATED
+            else:
+                base_multiplier = 2.0    # CALM (Lower than the generic 3.5, enforces precision)
 
         if custom_stop_price is not None:
             # Respect AI-provided stop, but still enforce the floor
-            min_distance = entry_price * _MIN_STOP_DISTANCE_PCT
+            min_distance = entry_price * min_pct
             sl_dist = abs(entry_price - custom_stop_price)
             if sl_dist < min_distance:
                 # AI stop is too tight — widen it to the floor
@@ -113,7 +123,7 @@ class PositionRiskManager:
             eff_mult = (sl_dist_final / atr) if atr > 0 else base_multiplier
         else:
             # Apply ATR floor to ensure the stop is never inside noise
-            effective_atr = self._apply_atr_floor(atr, entry_price, base_multiplier)
+            effective_atr = self._apply_atr_floor(atr, entry_price, base_multiplier, min_pct)
             if side == "LONG":
                 stop = entry_price - effective_atr * base_multiplier
             else:
@@ -121,7 +131,7 @@ class PositionRiskManager:
             eff_mult = base_multiplier
 
         # Store the floored ATR as entry_atr so trailing inherits the floor
-        effective_entry_atr = self._apply_atr_floor(atr, entry_price, eff_mult)
+        effective_entry_atr = self._apply_atr_floor(atr, entry_price, eff_mult, min_pct)
 
         sl = StopLevel(
             symbol=symbol,
@@ -133,6 +143,7 @@ class PositionRiskManager:
             atr_multiplier=eff_mult,
             highest_since_entry=entry_price,
             lowest_since_entry=entry_price,
+            min_stop_distance_pct=min_pct,
         )
         self._stops[symbol] = sl
         stop_dist = abs(entry_price - stop)
@@ -163,7 +174,7 @@ class PositionRiskManager:
             # The wider ATR gives the position room to breathe through pullbacks.
             trail_atr = max(sl.entry_atr, atr) if sl.entry_atr > 0 else atr
             # Also enforce the floor on the trailing ATR
-            trail_atr = self._apply_atr_floor(trail_atr, sl.entry_price, sl.atr_multiplier)
+            trail_atr = self._apply_atr_floor(trail_atr, sl.entry_price, sl.atr_multiplier, sl.min_stop_distance_pct)
             new_stop = sl.highest_since_entry - trail_atr * sl.atr_multiplier
             sl.stop_price = max(sl.stop_price, round(new_stop, 2))  # only trail up
             return current_price <= sl.stop_price
@@ -172,7 +183,7 @@ class PositionRiskManager:
                 return True
             sl.lowest_since_entry = min(sl.lowest_since_entry, current_price)
             trail_atr = max(sl.entry_atr, atr) if sl.entry_atr > 0 else atr
-            trail_atr = self._apply_atr_floor(trail_atr, sl.entry_price, sl.atr_multiplier)
+            trail_atr = self._apply_atr_floor(trail_atr, sl.entry_price, sl.atr_multiplier, sl.min_stop_distance_pct)
             new_stop = sl.lowest_since_entry + trail_atr * sl.atr_multiplier
             sl.stop_price = min(sl.stop_price, round(new_stop, 2))  # only trail down
             return current_price >= sl.stop_price

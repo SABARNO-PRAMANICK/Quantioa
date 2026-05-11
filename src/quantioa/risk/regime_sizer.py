@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 class AggressivenessLevel(str, Enum):
     """Unified aggressiveness profile derived from trend × volatility."""
+    EXTREME_BULL = "EXTREME_BULL"
     BULL_AGGRESSIVE = "BULL_AGGRESSIVE"
     BULL_MODERATE = "BULL_MODERATE"
     MODERATE = "MODERATE"
@@ -59,14 +60,14 @@ class RegimeSizingParams:
 # determine how much capital to deploy.
 #
 #                    EXTREME_LOW_VOL  LOW_VOL     NORMAL       HIGH_VOL     EXTREME_VOL
-# MARKUP (Bull)    │ BULL_AGGR(2.0) │ BULL_MOD(1.5)│ MODERATE(1.2)│ CAUTIOUS(0.7)│ DEFENSIVE(0.3)│
+# MARKUP (Bull)    │ EXTREME_BULL(3)│ BULL_MOD(1.5)│ MODERATE(1.2)│ CAUTIOUS(0.7)│ DEFENSIVE(0.3)│
 # ACCUMULATION     │ MODERATE(1.5)  │ MODERATE(1.2)│ NORMAL(1.0)  │ CAUTIOUS(0.5)│ DEFENSIVE(0.25)
 # DISTRIBUTION     │ CAUTIOUS(0.7)  │ CAUTIOUS(0.5)│ DEFENSIVE(0.3)│CRISIS(0.15) │ CRISIS(0.1)   │
 # MARKDOWN (Bear)  │ CAUTIOUS(0.5)  │ DEFENSIVE(0.3)│CRISIS(0.15) │ CRISIS(0.1) │ CRISIS(0.1)   │
 
 _MATRIX: dict[MarketCycle, dict[VolatilityRegime, AggressivenessLevel]] = {
     MarketCycle.MARKUP: {
-        VolatilityRegime.EXTREME_LOW_VOL: AggressivenessLevel.BULL_AGGRESSIVE,
+        VolatilityRegime.EXTREME_LOW_VOL: AggressivenessLevel.EXTREME_BULL,
         VolatilityRegime.LOW_VOL:         AggressivenessLevel.BULL_MODERATE,
         VolatilityRegime.NORMAL:          AggressivenessLevel.MODERATE,
         VolatilityRegime.HIGH_VOL:        AggressivenessLevel.CAUTIOUS,
@@ -99,6 +100,14 @@ _MATRIX: dict[MarketCycle, dict[VolatilityRegime, AggressivenessLevel]] = {
 # ─── Level → Concrete Parameters ────────────────────────────────────────────────
 
 _PARAMS: dict[AggressivenessLevel, dict] = {
+    AggressivenessLevel.EXTREME_BULL: {
+        "capital_multiplier": 3.0,
+        "lot_multiplier": 3.0,
+        "entry_cooldown_ticks": 1,
+        "exit_cooldown_ticks": 2,
+        "sar_cooldown_ticks": 1,
+        "max_capital_pct": 0.40,
+    },
     AggressivenessLevel.BULL_AGGRESSIVE: {
         "capital_multiplier": 2.0,
         "lot_multiplier": 2.0,

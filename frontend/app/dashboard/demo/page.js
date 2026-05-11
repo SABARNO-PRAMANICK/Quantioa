@@ -15,6 +15,16 @@ const SCENARIOS = {
     start: "2026-03-02",
     end: "2026-04-15"
   },
+  bull_scenario_1: {
+    label: "Extreme Bull 1 (Aug-Sep 2025)",
+    start: "2025-08-01",
+    end: "2025-09-15"
+  },
+  bull_scenario_2: {
+    label: "Extreme Bull 2 (Nov '23-Jan '24)",
+    start: "2023-11-01",
+    end: "2024-01-15"
+  },
   election_2024: {
     label: "2024 Election Rally (Nov-Dec)",
     start: "2024-11-01",
