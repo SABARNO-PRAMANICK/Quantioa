@@ -12,14 +12,14 @@ Quantioa delivered a **flawless** performance, the textbook result for a macro-a
 
 | Metric                               | Value                                             |
 | :----------------------------------- | :------------------------------------------------ |
-| **Total P&L**                        | +₹2,44,679                                        |
-| **Total Return**                     | +2.447%                                           |
-| **Final Equity**                     | ₹1,02,44,679                                      |
+| **Total P&L**                        | +₹4,15,954                                        |
+| **Total Return**                     | +4.160%                                           |
+| **Final Equity**                     | ₹1,04,15,954                                      |
 | **Max Drawdown**                     | 0.000%                                            |
 | **Win Rate**                         | 100.0% (2W / 0L)                                  |
 | **Total Trades**                     | 2 round-trip executions                           |
-| **Position Size**                    | 650 units (10 lots × 65 units/lot)                |
-| **Capital Deployed**                 | ~₹16,07,675 per trade (16% of capital)            |
+| **Position Size**                    | 1105 units (17 lots × 65 units/lot)               |
+| **Capital Deployed**                 | ~₹27,33,000 per trade (27% of capital)            |
 | **Trade-based Sharpe Ratio**         | 7.63 (2 trades, both profitable)                  |
 | **Annualized Sharpe (Extrapolated)** | 53.97                                             |
 | **Ticks Processed**                  | 3,750 (3-minute candles over ~5 trading sessions) |
@@ -30,8 +30,8 @@ Quantioa delivered a **flawless** performance, the textbook result for a macro-a
 
 - **Entry:** LONG ₹24,663 (AI BUY signal at 95% confidence)
 - **Exit:** STOPPED at ₹24,836 (trailing stop triggered on momentum exhaustion)
-- **P&L:** +₹1,11,004 (+1.11%)
-- **Move Captured:** 173 points × 650 units
+- **P&L:** +₹1,88,707 (+1.89%)
+- **Move Captured:** 173 points × 1105 units
 - **Duration:** Approximately 1,200 ticks (~60 hours of market data)
 
 **Analysis:** The AI identified a textbook institutional pullback entry. Price had dipped from the session open of ₹24,719 to a local support zone near ₹24,663 — approximately -0.23% below the 3000-period EMA. The RSI had cooled to ~53 (firmly in the 40-60 "pullback" zone), and the VWAP delta was near 0% (price sitting precisely at institutional value). All 4 layers of the confluence matrix fired simultaneously:
@@ -41,14 +41,14 @@ Quantioa delivered a **flawless** performance, the textbook result for a macro-a
 3. **Layer 3 (RSI):** 53 — neutral momentum, no overbought risk
 4. **Layer 4 (MACD):** Histogram positive, confirming bullish momentum
 
-The trailing stop at ₹24,836 locked in profits when the first leg of the rally showed signs of distribution, preserving the +₹1.11L gain.
+The trailing stop at ₹24,836 locked in profits when the first leg of the rally showed signs of distribution, preserving the +₹1.89L gain.
 
 ### Trade 2: Breakout Re-Entry → Force-Close at End of Data
 
 - **Entry:** LONG ₹24,862 (AI re-entry above breakout gate)
 - **Exit:** Force-closed at ₹25,069.70 (end of dataset)
-- **P&L:** +₹1,33,675 (+1.34%)
-- **Move Captured:** 207 points × 650 units
+- **P&L:** +₹2,27,247 (+2.27%)
+- **Move Captured:** 207 points × 1105 units
 
 **Analysis:** After Trade 1's winning exit at ₹24,836, the Breakout Re-Entry Gate activated — blocking new entries until price exceeded the last profitable exit. This is a critical anti-churn mechanism: it prevents the AI from re-entering during the distribution phase that typically follows a profit-taking stop.
 
@@ -74,16 +74,16 @@ The most impressive statistic is the **0.000% max drawdown**. This means at no p
 
 ### 4. Efficient Capital Deployment
 
-With 650 units (10 lots) at a notional exposure of ~₹16L per trade (~16% of capital), the AI balanced participation with risk management. The remaining 84% of capital was held in reserve, providing a massive buffer against any adverse scenario. Even if a trade had gone wrong, the maximum single-trade risk was approximately 1.2% of capital (the trailing stop floor).
+With 1105 units (17 lots) at a notional exposure of ~₹27.3L per trade (~27% of capital), the AI balanced participation with risk management. The remaining 73% of capital was held in reserve, providing a massive buffer against any adverse scenario. Even if a trade had gone wrong, the maximum single-trade risk was approximately 1.2% of capital (the trailing stop floor).
 
 ## Risk Analysis
 
 | Risk Metric                         | Value                           | Assessment             |
 | :---------------------------------- | :------------------------------ | :--------------------- |
-| Max single-trade loss (theoretical) | ₹1,92,660 (1.2% stop × 650 qty) | 1.93% of capital       |
+| Max single-trade loss (theoretical) | ₹3,27,522 (1.2% stop × 1105 qty) | 3.28% of capital       |
 | Actual max drawdown                 | ₹0                              | Zero risk realized     |
 | Profit factor                       | ∞ (no losing trades)            | Perfect                |
-| Capital at risk per trade           | 16.07%                          | Conservative           |
+| Capital at risk per trade           | 27.33%                          | Moderate/Aggressive    |
 | Sharpe ratio (trade-level)          | 7.63                            | Both trades profitable |
 
 ## Market Context

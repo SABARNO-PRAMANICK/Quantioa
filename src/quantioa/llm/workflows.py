@@ -123,7 +123,7 @@ async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionSt
                 )},
             ],
             enable_reasoning=True,
-            temperature=0.15,  # Optimal for sequential CoT: deterministic yet avoids loops
+            temperature=0.0,  # Deterministic: same indicators → same decision every run
         )
 
         content = response["content"]

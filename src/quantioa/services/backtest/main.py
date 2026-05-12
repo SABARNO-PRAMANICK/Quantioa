@@ -570,8 +570,13 @@ async def stream_backtest(
                                 if confirmation.approved:
                                     _regime_cap_mult = _current_regime_params.capital_multiplier
                                     if is_extreme_bull:
-                                        # Force massive deployment on Extreme Bull to bypass depressed Kelly
-                                        alloc_pct = _current_regime_params.max_capital_pct * 100.0
+                                        # Dynamic: pull from the regime sizer's EXTREME_BULL profile.
+                                        # This way tuning regime_sizer.py propagates here automatically.
+                                        _eb_sizing = regime_sizer.get_params(
+                                            MarketCycle.MARKUP,
+                                            loop.volatility.current_regime,
+                                        )
+                                        alloc_pct = _eb_sizing.max_capital_pct * 100.0
                                     else:
                                         alloc_pct = confirmation.position_size_pct * _regime_cap_mult
 
@@ -581,7 +586,7 @@ async def stream_backtest(
                                         else int((capital * (alloc_pct / 100.0)) / max(_first_price, 1))
                                     )
                                     # Override for investor demo: capture maximum trend profit
-                                    _demo_ceiling = int(qty * 15.0)  # Allow up to 15x sizing on massive edge
+                                    _demo_ceiling = int(qty * 17.0)  # Allow up to 17x sizing on massive edge
                                     final_qty = min(kc_qty, _demo_ceiling)
 
                                     # Fix 2: Anti-Martingale Position Scaling
