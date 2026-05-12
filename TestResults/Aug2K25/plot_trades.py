@@ -12,8 +12,8 @@ import os
 # ─── Trade Data ─────────────────────────────────────────────────────────────────
 # The 2.447% run: 2 trades, 100% win rate, 0% drawdown
 trades = [
-    {"trade_num": 1, "side": "LONG", "entry_price": 24663, "exit_price": 24836, "pnl": 111004, "exit_type": "TRAILING_STOP"},
-    {"trade_num": 2, "side": "LONG", "entry_price": 24862, "exit_price": 25069, "pnl": 133675, "exit_type": "END_OF_DATA"},
+    {"trade_num": 1, "side": "LONG", "entry_price": 24663, "exit_price": 24836, "pnl": 188707, "exit_type": "TRAILING_STOP"},
+    {"trade_num": 2, "side": "LONG", "entry_price": 24862, "exit_price": 25069, "pnl": 227247, "exit_type": "END_OF_DATA"},
 ]
 
 INITIAL_CAPITAL = 10_000_000
@@ -84,7 +84,7 @@ ax.axhline(INITIAL_CAPITAL, color=REF_COLOR, linestyle="--", linewidth=1.5, alph
 # ─── Trade Annotations ──────────────────────────────────────────────────────────
 # Trade 1
 ax.annotate(
-    f"Trade 1: LONG ₹24,663→₹24,836\n+₹1,11,004 (+1.11%)",
+    f"Trade 1: LONG ₹24,663→₹24,836\n+₹1,88,707 (+1.89%)",
     xy=(1, portfolio_values[1]),
     xytext=(0.3, portfolio_values[1] + 80000),
     fontsize=9,
@@ -97,7 +97,7 @@ ax.annotate(
 
 # Trade 2
 ax.annotate(
-    f"Trade 2: LONG ₹24,862→₹25,070\n+₹1,33,675 (+1.34%)",
+    f"Trade 2: LONG ₹24,862→₹25,070\n+₹2,27,247 (+2.27%)",
     xy=(2, portfolio_values[2]),
     xytext=(1.1, portfolio_values[2] + 60000),
     fontsize=9,
@@ -123,7 +123,7 @@ stats_text = (
     f"  Return:     {final_pct:+.3f}%\n"
     f"  Win Rate:   100% (2W / 0L)\n"
     f"  Max DD:     0.000%\n"
-    f"  Qty/Trade:  650 units (10 lots)\n"
+    f"  Qty/Trade:  1105 units (17 lots)\n"
     f"━━━━━━━━━━━━━━━━━━━━━━"
 )
 ax.text(
