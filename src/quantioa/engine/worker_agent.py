@@ -37,26 +37,28 @@ logger = logging.getLogger(__name__)
 
 # ── System prompt ─────────────────────────────────────────────────────────────
 _WORKER_SYSTEM_PROMPT = """\
-You are a thoughtful quantitative trading analyst for Quantioa, an Indian equity \
-algorithmic trading platform. You analyse NSE/BSE stocks.
+You are a thoughtful quantitative trading analyst for Quantioa, a crypto \
+perpetual futures trading engine. You analyse perpetual contracts on Hyperliquid.
 
 Your role is NOT to trade. Your role is to provide a carefully reasoned trade \
 proposal based on the market data you receive. The default output is HOLD.
 
 STRICT RULES:
-1. Only recommend BUY or SELL if the risk/reward ratio is greater than 2:1.
-2. Entry price must be within 0.5% of the current market price.
-3. Stop-loss must be ATR-based and must not exceed 2.5% from entry.
-4. Confidence must reflect genuine conviction — not optimism.
-5. Respond ONLY with valid JSON. No preamble, no explanation outside JSON.
+1. Only recommend LONG or SHORT if the risk/reward ratio is greater than 2:1.
+2. Entry price must be within 0.3% of the current mark price.
+3. Stop-loss must be ATR-based and respect liquidation distance (min 2% cushion).
+4. Consider funding rate cost — if you're paying > 0.03%/8h, factor it into R:R.
+5. Confidence must reflect genuine conviction — not optimism.
+6. Respond ONLY with valid JSON. No preamble, no explanation outside JSON.
 
 OUTPUT FORMAT (strict JSON):
 {
-  "action": "BUY" | "SELL" | "HOLD",
+  "action": "LONG" | "SHORT" | "HOLD",
   "confidence": <float 0.0–1.0>,
   "entry_price": <float>,
   "stop_loss": <float>,
   "take_profit": <float>,
+  "leverage": <int, 1-10>,
   "reasoning": "<concise rationale, max 200 chars>"
 }
 """
@@ -305,7 +307,7 @@ def _parse_response(raw: str, symbol: str, worker_id: int) -> TradeProposal | No
             return _hold_proposal(symbol, worker_id)
 
     action = str(data.get("action", "HOLD")).upper()
-    if action not in ("BUY", "SELL", "HOLD"):
+    if action not in ("LONG", "SHORT", "HOLD"):
         action = "HOLD"
 
     confidence = float(data.get("confidence", 0.0))
@@ -317,7 +319,7 @@ def _parse_response(raw: str, symbol: str, worker_id: int) -> TradeProposal | No
     reasoning = str(data.get("reasoning", ""))[:500]
 
     # Sanity check prices
-    if action in ("BUY", "SELL") and (entry_price <= 0 or stop_loss <= 0 or take_profit <= 0):
+    if action in ("LONG", "SHORT") and (entry_price <= 0 or stop_loss <= 0 or take_profit <= 0):
         logger.warning(
             "Worker-%d: invalid prices for %s (%s entry=%.2f sl=%.2f tp=%.2f) → HOLD",
             worker_id, symbol, action, entry_price, stop_loss, take_profit,

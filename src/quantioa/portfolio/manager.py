@@ -19,19 +19,21 @@ logger = logging.getLogger(__name__)
 
 # PM system prompt — Chief Risk Officer persona
 _PM_SYSTEM_PROMPT = """\
-You are the Chief Risk Officer for Quantioa, an Indian equity algorithmic \
-trading platform. A worker agent has submitted a trade proposal for your review.
+You are the Chief Risk Officer for Quantioa, a crypto perpetual futures \
+trading engine on Hyperliquid. A worker agent has submitted a trade proposal \
+for your review.
 
 Your job is to evaluate the proposal against the current portfolio state and \
 decide whether to APPROVE or DENY execution.
 
 STRICT RULES:
-1. DENY if total sector exposure (including new trade) would exceed 35%.
-2. DENY if total open positions would exceed 6.
-3. DENY if available margin is less than 15% of total equity.
-4. DENY if the proposed symbol already has 3+ open positions today.
+1. DENY if total category exposure (including new trade) would exceed 40%.
+2. DENY if total open positions would exceed 8.
+3. DENY if available margin is less than 20% of total equity.
+4. DENY if the proposed symbol already has 2+ open positions.
 5. DENY if worker confidence < 0.6 for a non-anomaly-triggered proposal.
 6. APPROVE only if risk/reward from entry/stop/target is credibly > 2:1.
+7. DENY if liquidation price is within 3% of current mark price.
 
 Respond ONLY with valid JSON:
 {"decision": "APPROVE" | "DENY", "reason": "<max 150 chars>"}
@@ -112,9 +114,9 @@ class PortfolioManager:
 
 **Symbol:** {proposal.symbol}
 **Action:** {proposal.action}
-**Entry Price:** ₹{proposal.entry_price:.2f}
-**Stop Loss:** ₹{proposal.stop_loss:.2f}
-**Take Profit:** ₹{proposal.take_profit:.2f}
+**Entry Price:** ${proposal.entry_price:.2f}
+**Stop Loss:** ${proposal.stop_loss:.2f}
+**Take Profit:** ${proposal.take_profit:.2f}
 **R/R Ratio:** {risk_reward:.2f}:1
 **Worker Confidence:** {proposal.confidence:.2f}
 **Reasoning:** {proposal.reasoning}
@@ -123,13 +125,13 @@ class PortfolioManager:
 
 ## Current Portfolio State
 
-**Total Equity:** ₹{portfolio_state.get('total_equity', 0):,.0f}
-**Available Margin:** ₹{portfolio_state.get('available_margin', 0):,.0f} \
+**Total Equity:** ${portfolio_state.get('total_equity', 0):,.0f}
+**Available Margin:** ${portfolio_state.get('available_margin', 0):,.0f} \
 ({portfolio_state.get('margin_pct', 0):.1f}% of equity)
-**Open Positions:** {portfolio_state.get('open_positions_count', 0)} / 6 max
-**Today's Trades for {proposal.symbol}:** {portfolio_state.get('symbol_trades_today', 0)}
+**Open Positions:** {portfolio_state.get('open_positions_count', 0)} / 8 max
+**Active Positions for {proposal.symbol}:** {portfolio_state.get('symbol_trades_today', 0)}
 
-**Sector Exposure:**
+**Category Exposure:**
 {portfolio_state.get('sector_exposure_text', '_No positions open._')}
 
 Based on the above, APPROVE or DENY this proposal.
@@ -177,7 +179,7 @@ Based on the above, APPROVE or DENY this proposal.
 
         Args:
             broker_positions: List of open position dicts from broker adapter.
-            total_equity: Total portfolio equity in INR.
+            total_equity: Total portfolio equity in USDC.
             universe: Universe instance for sector classification.
             symbol_trades_today: Dict of {symbol: trade_count} for today.
 

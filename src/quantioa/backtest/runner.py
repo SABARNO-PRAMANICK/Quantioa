@@ -43,7 +43,7 @@ class BacktestRunner:
         symbol = strategy_config.get("symbol", "UNKNOWN")
         strategy_id = strategy_config.get("strategy_id", "DEFAULT")
         
-        logger.info(f"Initializing Backtest {strategy_id} for {symbol} with ₹{self.capital}")
+        logger.info(f"Initializing Backtest {strategy_id} for {symbol} with ${self.capital}")
 
         # Instantiate unified Event-Driven Engine
         from quantioa.backtest.strategy_config import StrategyConfig

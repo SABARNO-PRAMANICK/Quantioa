@@ -17,7 +17,7 @@ Phase 6 Additions:
 - Synchronous Block-and-Skip AI Architecture
 - Latency and slippage tracking via ExecutionMetrics
 
-Works with any BrokerAdapter (Upstox, Paper, etc.)
+Works with any BrokerAdapter (Hyperliquid, Paper, etc.)
 """
 
 from __future__ import annotations
@@ -420,7 +420,7 @@ class TradingLoop:
                 self.stats.vwap_orders += 1
 
             logger.info(
-                "ENTRY %s %s x%d via %s (%d slices) @ avg ₹%.2f",
+                "ENTRY %s %s x%d via %s (%d slices) @ avg $%.2f",
                 side.value, tick.symbol, qty,
                 plan.strategy.value, len(parent.children), actual_price,
             )
@@ -446,7 +446,7 @@ class TradingLoop:
                 self.stats.limit_orders += 1
 
             logger.info(
-                "ENTRY %s %s x%d via %s @ ₹%.2f (conf=%.2f)",
+                "ENTRY %s %s x%d via %s @ $%.2f (conf=%.2f)",
                 side.value, tick.symbol, qty,
                 plan.strategy.value, actual_price, signal.confidence,
             )
@@ -515,7 +515,7 @@ class TradingLoop:
         self.kelly.add_trade(trade_result)
 
         logger.info(
-            "EXIT %s %s @ ₹%.2f | P&L: ₹%.2f (%s)",
+            "EXIT %s %s @ $%.2f | P&L: $%.2f (%s)",
             self._position_side, tick.symbol, tick.close, pnl, reason,
         )
 
@@ -657,8 +657,8 @@ class TradingLoop:
             f"Executed:  {self.stats.trades_executed}\n"
             f"Rejected:  {self.stats.trades_rejected}\n"
             f"Stops Hit: {self.stats.stops_hit}\n"
-            f"Total P&L: ₹{self.stats.total_pnl:,.2f}\n"
-            f"Daily P&L: ₹{self.risk.daily_pnl:,.2f}\n"
+            f"Total P&L: ${self.stats.total_pnl:,.2f}\n"
+            f"Daily P&L: ${self.risk.daily_pnl:,.2f}\n"
             f"--- Phase 6 Execution Metrics ---\n"
             f"Avg Latency:  {self.stats.avg_execution_latency_us:,.0f} µs\n"
             f"Avg Slippage: {self.stats.avg_slippage_bps:.1f} bps\n"

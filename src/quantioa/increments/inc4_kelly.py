@@ -44,11 +44,11 @@ class KellyCriterionSizer:
     For safety, uses Fractional Kelly = f* × 0.25
 
     Example:
-        Win rate: 52%, Avg win: ₹2,340, Avg loss: ₹1,850
+        Win rate: 52%, Avg win: $2,340, Avg loss: $1,850
         Odds: 1.265
         Kelly: (1.265 × 0.52 - 0.48) / 1.265 = 14.07%
         Fractional: 14.07% × 0.25 = 3.52%
-        On ₹1,00,000: Risk ₹3,520 → 70 shares @ ₹50 risk
+        On $1,00,000: Risk $3,520 → 70 shares @ $50 risk
 
     Benefits:
         - Mathematically optimal (maximizes log growth)
@@ -86,7 +86,7 @@ class KellyCriterionSizer:
         """Calculate optimal position size.
 
         Args:
-            capital: Total available capital (₹).
+            capital: Total available capital ($).
             entry_price: Expected entry price per share.
             stop_loss_price: Expected stop-loss level.
 

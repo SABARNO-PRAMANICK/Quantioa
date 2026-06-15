@@ -28,7 +28,7 @@ from quantioa.indicators.suite import StreamingIndicatorSuite
 from quantioa.models.enums import TradeSide
 from quantioa.models.types import Tick, Position, Order, TradeProposal
 from quantioa.services.sentiment.cache import SentimentCache
-from quantioa.services.data.upstox_ws import UpstoxWebSocketClient
+from quantioa.broker.crypto_adapter import CryptoAdapter
 from quantioa.portfolio.manager import PortfolioManager
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,8 @@ portfolio_manager: PortfolioManager = PortfolioManager()
 
 # Simulated state for position tracking
 current_positions: dict[str, float] = {}
-available_capital: float = 100_000.0
-swarm_ws_client: UpstoxWebSocketClient | None = None
+available_capital: float = 50_000.0  # USDC
+swarm_ws_client = None  # CryptoAdapter instance
 swarm_orchestrator: SwarmOrchestrator | None = None
 swarm_orchestrator_task: asyncio.Task | None = None
 swarm_ws_task: asyncio.Task | None = None
@@ -73,10 +73,10 @@ async def lifespan(app: FastAPI):
     # 1. Connect to Sentiment Cache
     await sentiment_cache.connect()
     
-    # 2. Initialize Strategies (Example: NIFTY50)
+    # 2. Initialize Strategies (BTC perpetual)
     # in a real app, these might be started dynamically via API
-    strategies["NIFTY50"] = AITradingStrategy("NIFTY50", cache=sentiment_cache)
-    await strategies["NIFTY50"].initialize()
+    strategies["BTC/USDC:USDC"] = AITradingStrategy("BTC/USDC:USDC", cache=sentiment_cache)
+    await strategies["BTC/USDC:USDC"].initialize()
     
     # 3. Start Kafka Consumer
     loop = asyncio.get_event_loop()
@@ -102,27 +102,13 @@ async def lifespan(app: FastAPI):
             s.strip() for s in swarm_symbols_env.split(",") if s.strip()
         ] or list(strategies.keys())
 
-        api_key = os.environ.get("UPSTOX_API_KEY", "")
-        access_token = os.environ.get("UPSTOX_ACCESS_TOKEN", "")
-
-        if not api_key or not access_token:
-            logger.warning(
-                "SWARM_ENABLED=true but Upstox credentials are missing; "
-                "swarm startup skipped"
-            )
-        elif not swarm_symbols:
+        if not swarm_symbols:
             logger.warning("SWARM_ENABLED=true but no symbols resolved; swarm startup skipped")
         else:
-            swarm_ws_client = UpstoxWebSocketClient(
-                api_key=api_key,
-                access_token=access_token,
-            )
-            swarm_ws_client.subscribe(swarm_symbols)
-            swarm_ws_task = asyncio.create_task(swarm_ws_client.connect_and_listen())
-
+            # CryptoAdapter handles its own WebSocket via ccxt.pro
             swarm_orchestrator = SwarmOrchestrator(
                 redis_url=settings.redis_url,
-                ws_client=swarm_ws_client,
+                ws_client=None,  # CryptoAdapter handles WS internally
                 user_id=os.environ.get("SWARM_USER_ID", "system"),
                 symbols=swarm_symbols,
                 broker_executor=_swarm_broker_executor,
@@ -164,12 +150,12 @@ async def _execute_trade(symbol: str, side: str, capital_allocation: float, curr
     
     order = Order(
         symbol=symbol,
-        side=TradeSide.LONG if side == "BUY" else TradeSide.SHORT,
+        side=TradeSide.LONG if side in ("BUY", "LONG") else TradeSide.SHORT,
         quantity=qty
     )
     
     headers = {
-        "broker_type": "UPSTOX",
+        "broker_type": "HYPERLIQUID",
         "user_id": "system_user"  # In multi-tenant, this comes from context
     }
     
@@ -252,10 +238,10 @@ async def process_ticks():
                 decision = await strategy.on_tick(tick, indicators, position)
                 
                 signal = decision["signal"]
-                if signal in ("BUY", "SELL"):
+                if signal in ("BUY", "SELL", "LONG", "SHORT"):
                     logger.info("TRADE DETECTED: %s %s", signal, symbol)
                     
-                    if signal == "BUY":
+                    if signal in ("BUY", "LONG"):
                         allowed = portfolio_manager.is_trade_allowed(symbol, list(current_positions.keys()))
                         if allowed:
                             allocated = portfolio_manager.allocate_capital(
@@ -264,7 +250,7 @@ async def process_ticks():
                                 current_positions=current_positions
                             )
                             if allocated > 0:
-                                logger.info("Portfolio Manager ALLOWED BUY %s: Allocated ₹%.2f", symbol, allocated)
+                                logger.info("Portfolio Manager ALLOWED BUY %s: Allocated $%.2f", symbol, allocated)
                                 current_positions[symbol] = current_positions.get(symbol, 0.0) + allocated
                                 await _execute_trade(symbol, "BUY", allocated, tick.close)
                             else:
@@ -272,7 +258,7 @@ async def process_ticks():
                         else:
                             logger.info("Portfolio Manager REJECTED BUY %s: High correlation or limit breach", symbol)
                     
-                    elif signal == "SELL":
+                    elif signal in ("SELL", "SHORT"):
                         if symbol in current_positions:
                             logger.info("Portfolio Manager CLOSING POSITION %s", symbol)
                             allocated_amount = current_positions[symbol]
@@ -282,7 +268,7 @@ async def process_ticks():
                 # Periodic Drift Check
                 rebalance_actions = portfolio_manager.check_rebalance_needs(available_capital, current_positions)
                 for action in rebalance_actions:
-                    logger.info("REBALANCE REQUIRED for %s: Reduce exposure by ₹%.2f (%s)", 
+                    logger.info("REBALANCE REQUIRED for %s: Reduce exposure by $%.2f (%s)", 
                                 action["symbol"], action["amount_to_reduce"], action["reason"])
 
     except Exception as e:
@@ -308,7 +294,7 @@ _strategy_registry = [
         "trades": 0,
         "capitalAllocated": 250000,
         "maxDrawdown": 0.0,
-        "description": "Identifies overbought/oversold extremities in NIFTY 50 constituents.",
+        "description": "Identifies overbought/oversold extremities in crypto perpetual pairs.",
         "lastSignal": None,
         "lastSignalTime": None,
     },
@@ -413,7 +399,7 @@ async def configure_strategy(
         )
         await db.commit()
     except Exception as e:
-        logger.error("Failed to log SEBI audit trail: %s", e)
+        logger.error("Failed to log compliance audit trail: %s", e)
 
     return {"id": strategy_id, "status": new_status, "action": action}
 

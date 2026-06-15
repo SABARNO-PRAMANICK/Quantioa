@@ -1,13 +1,15 @@
 """
-Auth Service — Authentication, JWT tokens, OAuth2 broker integration.
+Auth Service — SIWE (Sign-In With Ethereum) wallet authentication.
 
 Handles:
-- User registration and login (bcrypt password hashing)
+- SIWE nonce generation and verification (EIP-4361)
 - JWT access/refresh token management
-- Upstox OAuth2 callback (code → token → store)
-- Zerodha OAuth2 callback (request_token → access_token → store)
-- Token refresh and validation
-- JWT-protected dependency injection
+- Wallet-based user registration (auto-create on first sign-in)
+- Hyperliquid sub-account connection status
+- API key management for programmatic access
+- Performance fee tracking per wallet
+
+Replaces legacy email/password + Upstox/Zerodha OAuth2 flows.
 """
 
 from __future__ import annotations
@@ -23,26 +25,20 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-import bcrypt
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, EmailStr
-from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel
 
 from quantioa.broker.token_store import TokenStore
 from quantioa.config import settings
-from quantioa.db.engine import get_db
-from quantioa.db.crud import UserRepo, BrokerAccountRepo
 from quantioa.api.security import get_current_user
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Quantioa Auth Service", version="0.1.0")
+app = FastAPI(title="Quantioa Auth Service", version="2.0.0")
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
-# Production: set CORS_ORIGINS="https://app.quantioa.com"
 
 _cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:5173")
 
@@ -78,130 +74,109 @@ async def _validate_config():
     logger.info("Auth service started, JWT configured (algo=%s)", settings.jwt_algorithm)
 
 
-# ── Rate Limiting (login brute-force protection) ──────────────────────────────
+# ── Rate Limiting ─────────────────────────────────────────────────────────────
 
-_LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
-_MAX_LOGIN_ATTEMPTS = 5
-_LOGIN_WINDOW_SECONDS = 900  # 15 minutes
+_NONCE_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
+_MAX_NONCE_ATTEMPTS = 10
+_NONCE_WINDOW_SECONDS = 300  # 5 minutes
 
 
-def _check_rate_limit(email: str) -> None:
-    """Block login if too many failed attempts in the window."""
+def _check_rate_limit(wallet_address: str) -> None:
+    """Block SIWE verify if too many attempts in the window."""
     now = time.time()
-    # Prune old entries
-    _LOGIN_ATTEMPTS[email] = [
-        t for t in _LOGIN_ATTEMPTS[email]
-        if now - t < _LOGIN_WINDOW_SECONDS
+    key = wallet_address.lower()
+    _NONCE_ATTEMPTS[key] = [
+        t for t in _NONCE_ATTEMPTS[key]
+        if now - t < _NONCE_WINDOW_SECONDS
     ]
-    if len(_LOGIN_ATTEMPTS[email]) >= _MAX_LOGIN_ATTEMPTS:
+    if len(_NONCE_ATTEMPTS[key]) >= _MAX_NONCE_ATTEMPTS:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts. Try again in 15 minutes.",
+            detail="Too many authentication attempts. Try again in 5 minutes.",
         )
 
 
-def _record_failed_attempt(email: str) -> None:
-    _LOGIN_ATTEMPTS[email].append(time.time())
+def _record_attempt(wallet_address: str) -> None:
+    _NONCE_ATTEMPTS[wallet_address.lower()].append(time.time())
 
 
-def _clear_attempts(email: str) -> None:
-    _LOGIN_ATTEMPTS.pop(email, None)
+# ── In-memory stores ─────────────────────────────────────────────────────────
 
+# Nonce store: nonce -> {created_at, wallet_address (optional)}
+_nonces: dict[str, dict[str, Any]] = {}
+_NONCE_TTL = 300  # 5 minutes
 
-# ── Redirect Validation ──────────────────────────────────────────────────────
-
-_ALLOWED_REDIRECT_PREFIXES = ("/dashboard",)
-
-
-def _validate_redirect_path(return_to: str) -> str:
-    """Validate and sanitize the redirect path to prevent open redirect attacks.
-
-    Only allows paths starting with /dashboard. Strips any protocol://host prefix.
-    """
-    # Strip leading/trailing whitespace
-    return_to = return_to.strip()
-
-    # Block any absolute URLs (protocol://...) or protocol-relative (//...)
-    if "://" in return_to or return_to.startswith("//"):
-        logger.warning("Blocked suspicious redirect: %s", return_to[:100])
-        return "/dashboard/settings"
-
-    # Must start with an allowed prefix
-    if not any(return_to.startswith(prefix) for prefix in _ALLOWED_REDIRECT_PREFIXES):
-        return "/dashboard/settings"
-
-    return return_to
-
-# ── In-memory fallback store (used when PostgreSQL is unavailable) ────────────
-# Format: {email: {id, email, password_hash, role, full_name, created_at}}
+# User store: wallet_address (lowercase) -> user dict
 _users: dict[str, dict[str, Any]] = {}
 _token_store: TokenStore | None = None
-_session_factory = None  # Lazily resolved
 
-
-def _get_db_session():
-    """Return a DB session factory, or None if unavailable.
-
-    Caches the factory after first successful import to avoid
-    re-importing on every request.
-    """
-    global _session_factory
-    if _session_factory is not None:
-        return _session_factory
-    try:
-        from quantioa.db.engine import get_session_factory
-        _session_factory = get_session_factory()
-        return _session_factory
-    except Exception:
-        return None
+# Performance fee tracking: user_id -> {total_pnl, fees_paid, fees_owed}
+_performance_fees: dict[str, dict[str, float]] = {}
 
 
 def _get_token_store() -> TokenStore:
-    """Lazily initialize the TokenStore (avoids startup Redis errors in tests)."""
+    """Lazily initialize the TokenStore."""
     global _token_store
     if _token_store is None:
         _token_store = TokenStore()
     return _token_store
 
 
+def _cleanup_expired_nonces() -> None:
+    """Remove expired nonces."""
+    now = time.time()
+    expired = [n for n, d in _nonces.items() if now - d["created_at"] > _NONCE_TTL]
+    for n in expired:
+        _nonces.pop(n, None)
+
+
 # ── Request/Response Models ───────────────────────────────────────────────────
 
 
-class RegisterRequest(BaseModel):
-    email: EmailStr
-    password: str  # min 8 chars enforced below
-    first_name: str
-    last_name: str
-    experience: str | None = None
+class NonceResponse(BaseModel):
+    nonce: str
+    expires_in: int = _NONCE_TTL
 
 
-class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str
+class SiweVerifyRequest(BaseModel):
+    message: str       # Full EIP-4361 message string
+    signature: str     # 0x-prefixed hex signature
 
 
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "Bearer"
-    expires_in: int  # seconds
+    expires_in: int
+    wallet_address: str
+    is_new_user: bool = False
 
 
 class RefreshRequest(BaseModel):
     refresh_token: str
 
 
-class BrokerCredentialsRequest(BaseModel):
-    api_key: str
-    api_secret: str
-    redirect_uri: str
+class WalletConnectionRequest(BaseModel):
+    """Request to connect a Hyperliquid sub-account."""
+    api_key: str           # Hyperliquid API Wallet key
+    api_secret: str        # Hyperliquid API Wallet secret
+    sub_account_name: str = "quantioa"
 
 
 class UserResponse(BaseModel):
     id: str
-    email: str
+    wallet_address: str
     role: str
     created_at: str
+    display_name: str | None = None
+
+
+class PerformanceFeeResponse(BaseModel):
+    total_pnl: float = 0.0
+    fee_rate: float = 0.20   # 20%
+    fees_accrued: float = 0.0
+    fees_paid: float = 0.0
+    net_pnl: float = 0.0
 
 
 # ── API Key Models ────────────────────────────────────────────────────────────
@@ -209,11 +184,8 @@ class UserResponse(BaseModel):
 _VALID_API_KEY_PERMISSIONS = frozenset({"read", "trade", "backtest", "admin"})
 _MAX_KEYS_PER_USER = 10
 _MAX_KEY_CREATIONS_PER_HOUR = 5
-_KEY_CREATION_WINDOW = 3600  # 1 hour
+_KEY_CREATION_WINDOW = 3600
 _KEY_CREATION_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
-
-# In-memory API key storage: user_id → list of key records
-# Each record: {id, name, key_hash, key_prefix, key_suffix, type, permissions, created_at, last_used, active}
 _api_keys: dict[str, list[dict[str, Any]]] = {}
 
 
@@ -254,14 +226,14 @@ def _check_key_creation_rate(user_id: str) -> None:
 
 class ApiKeyCreateRequest(BaseModel):
     name: str
-    type: str = "sandbox"  # "live" or "sandbox"
+    type: str = "sandbox"
     permissions: list[str] = ["read"]
 
 
 class ApiKeyResponse(BaseModel):
     id: str
     name: str
-    key: str  # masked for list, full for create
+    key: str
     type: str
     createdAt: str
     lastUsed: str | None
@@ -306,17 +278,17 @@ def _decode_jwt(token: str) -> dict[str, Any]:
         )
 
 
-def _issue_tokens(user_id: str, email: str, role: str) -> TokenResponse:
-    """Issue JWT access + refresh tokens for a user."""
+def _issue_tokens(user_id: str, wallet_address: str, role: str, is_new: bool = False) -> TokenResponse:
+    """Issue JWT access + refresh tokens for a wallet user."""
     access_expires = settings.jwt_access_token_expire_minutes * 60
     refresh_expires = settings.jwt_refresh_token_expire_days * 86400
 
     access_token = _create_jwt(
-        {"sub": user_id, "email": email, "role": role, "type": "access"},
+        {"sub": user_id, "wallet": wallet_address, "role": role, "type": "access"},
         access_expires,
     )
     refresh_token = _create_jwt(
-        {"sub": user_id, "email": email, "role": role, "type": "refresh"},
+        {"sub": user_id, "wallet": wallet_address, "role": role, "type": "refresh"},
         refresh_expires,
     )
 
@@ -324,9 +296,9 @@ def _issue_tokens(user_id: str, email: str, role: str) -> TokenResponse:
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=access_expires,
+        wallet_address=wallet_address,
+        is_new_user=is_new,
     )
-
-
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
@@ -334,157 +306,187 @@ def _issue_tokens(user_id: str, email: str, role: str) -> TokenResponse:
 
 @app.get("/health")
 async def health():
-    return {"status": "healthy", "service": "auth-service"}
+    return {"status": "healthy", "service": "auth-service", "auth_mode": "SIWE"}
 
 
-# ── Registration ──────────────────────────────────────────────────────────────
+# ── SIWE: Nonce Generation ───────────────────────────────────────────────────
 
 
-@app.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def register(req: RegisterRequest):
-    """Register a new user with email + password.
+@app.get("/siwe/nonce", response_model=NonceResponse)
+async def get_nonce():
+    """Generate a cryptographic nonce for SIWE message construction.
 
-    Passwords are hashed with bcrypt before storage.
-    Tries PostgreSQL first; falls back to in-memory if DB is unavailable.
+    The frontend uses this nonce in the EIP-4361 message before
+    asking the wallet to sign it.
     """
-    if len(req.password) < 8:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 8 characters",
+    _cleanup_expired_nonces()
+
+    nonce = secrets.token_urlsafe(32)
+    _nonces[nonce] = {"created_at": time.time()}
+
+    logger.debug("SIWE nonce generated: %s...", nonce[:8])
+    return NonceResponse(nonce=nonce)
+
+
+# ── SIWE: Verify Signature ───────────────────────────────────────────────────
+
+
+@app.post("/siwe/verify", response_model=TokenResponse)
+async def verify_siwe(req: SiweVerifyRequest):
+    """Verify a SIWE message signature and issue JWT tokens.
+
+    Flow:
+    1. Parse EIP-4361 message
+    2. Verify signature against the claimed wallet address
+    3. Validate nonce (prevent replay)
+    4. Auto-create user if first sign-in
+    5. Issue JWT access + refresh tokens
+
+    The frontend constructs the message using the nonce from /siwe/nonce,
+    then asks the user's wallet (MetaMask, WalletConnect, etc.) to sign it.
+    """
+    try:
+        from siwe import SiweMessage
+    except ImportError:
+        # Fallback: manual verification for environments without siwe package
+        logger.warning("siwe package not installed — using manual verification")
+        return await _verify_siwe_manual(req)
+
+    try:
+        # Parse the EIP-4361 message
+        message = SiweMessage.from_message(req.message)
+        wallet_address = message.address.lower()
+
+        # Rate limit check
+        _check_rate_limit(wallet_address)
+        _record_attempt(wallet_address)
+
+        # Verify the nonce exists and hasn't expired
+        nonce = message.nonce
+        if nonce not in _nonces:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired nonce. Request a new one from /siwe/nonce.",
+            )
+
+        nonce_data = _nonces[nonce]
+        if time.time() - nonce_data["created_at"] > _NONCE_TTL:
+            _nonces.pop(nonce, None)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Nonce expired. Request a new one.",
+            )
+
+        # Verify the signature
+        message.verify(signature=req.signature)
+
+        # Consume the nonce (one-time use)
+        _nonces.pop(nonce, None)
+
+        # Find or create user
+        user_data, is_new = _find_or_create_user(wallet_address)
+
+        logger.info(
+            "SIWE auth successful: wallet=%s user_id=%s (new=%s)",
+            wallet_address, user_data["id"], is_new,
         )
 
-    password_hash = bcrypt.hashpw(
-        req.password.encode("utf-8"),
-        bcrypt.gensalt(),
-    ).decode("utf-8")
+        return _issue_tokens(user_data["id"], wallet_address, user_data["role"], is_new=is_new)
 
-    full_name = f"{req.first_name} {req.last_name}".strip()
-
-    # Try database first
-    factory = _get_db_session()
-    if factory is not None:
-        try:
-            async with factory() as db:
-                existing_user = await UserRepo.get_by_email(db, req.email)
-                if existing_user:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Email already registered",
-                    )
-                user = await UserRepo.create(
-                    db,
-                    email=req.email,
-                    password_hash=password_hash,
-                    full_name=full_name,
-                )
-                await db.commit()
-                logger.info("User registered (DB): %s (id=%s)", req.email, user.id)
-                return UserResponse(
-                    id=str(user.id),
-                    email=user.email,
-                    role=user.role,
-                    created_at=user.created_at.isoformat(),
-                )
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning("DB connection failed, falling back to in-memory: %s", e)
-
-    # Fallback: in-memory
-    if req.email in _users:
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("SIWE verification failed: %s", e)
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Email already registered",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Signature verification failed: {e}",
         )
 
+
+async def _verify_siwe_manual(req: SiweVerifyRequest) -> TokenResponse:
+    """Manual SIWE verification fallback when siwe package is unavailable.
+
+    Uses eth_account to recover the signer address from the signature.
+    """
+    try:
+        from eth_account.messages import encode_defunct
+        from eth_account import Account
+    except ImportError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Neither 'siwe' nor 'eth_account' package is installed.",
+        )
+
+    try:
+        # Recover signer address
+        message_hash = encode_defunct(text=req.message)
+        recovered_address = Account.recover_message(message_hash, signature=req.signature)
+        wallet_address = recovered_address.lower()
+
+        # Extract nonce from message (simple parser)
+        nonce = None
+        for line in req.message.split("\n"):
+            if line.startswith("Nonce:"):
+                nonce = line.split(":", 1)[1].strip()
+                break
+
+        if not nonce or nonce not in _nonces:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired nonce.",
+            )
+
+        _nonces.pop(nonce, None)
+
+        # Find or create user
+        user_data, is_new = _find_or_create_user(wallet_address)
+
+        return _issue_tokens(user_data["id"], wallet_address, user_data["role"], is_new=is_new)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Manual signature verification failed: {e}",
+        )
+
+
+def _find_or_create_user(wallet_address: str) -> tuple[dict[str, Any], bool]:
+    """Find existing user or auto-create on first SIWE sign-in.
+
+    Returns (user_dict, is_new_user).
+    """
+    wallet_lower = wallet_address.lower()
+
+    if wallet_lower in _users:
+        user = _users[wallet_lower]
+        user["last_login_at"] = datetime.now(timezone.utc).isoformat()
+        return user, False
+
+    # Auto-create new user
     user_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
 
-    _users[req.email] = {
+    user = {
         "id": user_id,
-        "email": req.email,
-        "password_hash": password_hash,
-        "role": "FREE_TRADER",
-        "full_name": full_name,
+        "wallet_address": wallet_lower,
+        "role": "TRADER",
+        "display_name": None,
         "created_at": now,
+        "last_login_at": now,
+    }
+    _users[wallet_lower] = user
+
+    # Initialize performance fee tracking
+    _performance_fees[user_id] = {
+        "total_pnl": 0.0,
+        "fees_accrued": 0.0,
+        "fees_paid": 0.0,
     }
 
-    logger.info("User registered (in-memory): %s (id=%s)", req.email, user_id)
-
-    return UserResponse(
-        id=user_id,
-        email=req.email,
-        role="FREE_TRADER",
-        created_at=now,
-    )
-
-
-# ── Login ─────────────────────────────────────────────────────────────────────
-
-
-@app.post("/login", response_model=TokenResponse)
-async def login(req: LoginRequest):
-    """Authenticate with email + password, receive JWT tokens.
-
-    Rate-limited: max 5 attempts per email per 15-minute window.
-    Tries PostgreSQL first; falls back to in-memory if DB is unavailable.
-    """
-    _check_rate_limit(req.email)
-
-    # Try database first
-    factory = _get_db_session()
-    if factory is not None:
-        try:
-            async with factory() as db:
-                user = await UserRepo.get_by_email(db, req.email)
-                if user is None:
-                    _record_failed_attempt(req.email)
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Invalid email or password",
-                    )
-                if not bcrypt.checkpw(
-                    req.password.encode("utf-8"),
-                    user.password_hash.encode("utf-8"),
-                ):
-                    _record_failed_attempt(req.email)
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Invalid email or password",
-                    )
-                _clear_attempts(req.email)
-                await UserRepo.update_last_login(db, user.id)
-                await db.commit()
-                logger.info("User logged in (DB): %s", req.email)
-                return _issue_tokens(str(user.id), user.email, user.role)
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning("DB connection failed, falling back to in-memory: %s", e)
-
-    # Fallback: in-memory
-    user_dict = _users.get(req.email)
-    if user_dict is None:
-        _record_failed_attempt(req.email)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
-        )
-
-    if not bcrypt.checkpw(
-        req.password.encode("utf-8"),
-        user_dict["password_hash"].encode("utf-8"),
-    ):
-        _record_failed_attempt(req.email)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
-        )
-
-    _clear_attempts(req.email)
-    logger.info("User logged in (in-memory): %s", req.email)
-
-    return _issue_tokens(user_dict["id"], user_dict["email"], user_dict["role"])
+    logger.info("New user auto-created: wallet=%s user_id=%s", wallet_lower, user_id)
+    return user, True
 
 
 # ── Token Refresh ─────────────────────────────────────────────────────────────
@@ -501,398 +503,144 @@ async def refresh_token(req: RefreshRequest):
             detail="Expected a refresh token",
         )
 
-    return _issue_tokens(payload["sub"], payload["email"], payload["role"])
+    return _issue_tokens(
+        payload["sub"], payload["wallet"], payload["role"],
+    )
 
 
-# ── Token Introspection ──────────────────────────────────────────────────────
+# ── User Info ─────────────────────────────────────────────────────────────────
 
 
 @app.get("/me")
 async def get_me(user: dict = Depends(get_current_user)):
     """Get current user info from JWT."""
-    full_name = None
-
-    # Try DB lookup
-    factory = _get_db_session()
-    if factory is not None:
-        try:
-            async with factory() as db:
-                user_db = await UserRepo.get_by_id(db, uuid.UUID(user["sub"]))
-                if user_db:
-                    full_name = user_db.full_name
-        except Exception:
-            pass
-
-    # Fallback to in-memory
-    if full_name is None:
-        for u in _users.values():
-            if u["id"] == user["sub"]:
-                full_name = u.get("full_name")
-                break
+    wallet = user.get("wallet", "")
+    user_data = _users.get(wallet.lower(), {})
 
     return {
         "user_id": user["sub"],
-        "email": user["email"],
+        "wallet_address": wallet,
         "role": user["role"],
-        "full_name": full_name,
+        "display_name": user_data.get("display_name"),
+        "created_at": user_data.get("created_at"),
     }
 
 
-# ── Upstox OAuth2 ────────────────────────────────────────────────────────────
+# ── Hyperliquid Sub-Account Connection ────────────────────────────────────────
 
 
-@app.post("/broker/{broker_type}/credentials")
-async def save_broker_credentials(
-    broker_type: str,
-    req: BrokerCredentialsRequest,
+@app.post("/wallet/connect")
+async def connect_wallet(
+    req: WalletConnectionRequest,
     user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ):
-    """Save user-supplied broker API credentials."""
-    broker_upper = broker_type.upper()
-    if broker_upper not in ("UPSTOX", "ZERODHA"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unknown broker type: {broker_type}",
-        )
-    
-    await BrokerAccountRepo.upsert(
-        db,
-        user_id=uuid.UUID(user["sub"]),
-        broker_type=broker_upper,
-        api_key=req.api_key,
-        api_secret=req.api_secret,
-        redirect_uri=req.redirect_uri,
-    )
-    await db.commit()
-    logger.info("Credentials saved for user=%s broker=%s", user["sub"], broker_upper)
-    return {"status": "success"}
+    """Connect a Hyperliquid API Wallet (sub-account) for trading.
 
-
-@app.get("/oauth/upstox/authorize")
-async def upstox_authorize(
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    return_to: str = Query("/dashboard/settings"),
-):
-    """Generate Upstox OAuth2 authorization URL.
-
-    The user must be logged in (JWT required) so we can associate
-    the broker tokens with their account.
-    """
-    from quantioa.broker.upstox_auth import UpstoxOAuth2
-    import base64
-    import json
-
-    user_id = uuid.UUID(user["sub"])
-    acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_id, "UPSTOX")
-    
-    if not acct or not acct.api_key or not acct.redirect_uri:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Upstox API credentials not configured. Please save credentials first.",
-        )
-
-    auth = UpstoxOAuth2(
-        client_id=acct.api_key,
-        client_secret=acct.api_secret,
-        redirect_uri=acct.redirect_uri
-    )
-    state_dict = {"sub": user["sub"], "return_to": return_to}
-    state_b64 = base64.urlsafe_b64encode(json.dumps(state_dict).encode("utf-8")).decode("utf-8")
-    
-    # Use user_id as state for CSRF protection + user association
-    url = auth.get_authorization_url(state=state_b64)
-
-    return {"authorization_url": url, "state": state_b64}
-
-
-@app.get("/oauth/upstox/callback")
-async def upstox_callback(
-    code: str = Query(..., description="Authorization code from Upstox"),
-    state: str = Query("", description="User ID passed as state parameter"),
-    db: AsyncSession = Depends(get_db),
-):
-    """Handle Upstox OAuth2 callback.
-
-    Exchanges the authorization code for tokens and persists them
-    via TokenStore (Redis + file backup).
-    """
-    from quantioa.broker.upstox_auth import UpstoxOAuth2, UpstoxAuthError
-    import base64
-    import json
-
-    # Decode state
-    state_data = {"sub": "default", "return_to": "/dashboard/settings"}
-    if state:
-        try:
-            # Try JSON + base64 first
-            # Add padding if missing
-            padded_state = state + '=' * (-len(state) % 4)
-            decoded_bytes = base64.urlsafe_b64decode(padded_state.encode("utf-8"))
-            parsed = json.loads(decoded_bytes.decode("utf-8"))
-            if isinstance(parsed, dict):
-                state_data["sub"] = parsed.get("sub", state_data["sub"])
-                state_data["return_to"] = parsed.get("return_to", state_data["return_to"])
-        except Exception:
-            # Fallback to plain user ID for backwards compatibility
-            state_data["sub"] = state
-            
-    # Fetch credentials from DB to initialize Auth
-    try:
-        user_uuid = uuid.UUID(state_data["sub"]) if state_data["sub"] != "default" else None
-    except ValueError:
-        user_uuid = None
-
-    client_id = None
-    client_secret = None
-    redirect_uri = None
-
-    if user_uuid:
-        acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_uuid, "UPSTOX")
-        if acct:
-            client_id = acct.api_key
-            client_secret = acct.api_secret
-            redirect_uri = acct.redirect_uri
-
-    auth = UpstoxOAuth2(
-        client_id=client_id,
-        client_secret=client_secret,
-        redirect_uri=redirect_uri
-    )
-    try:
-        token_pair = await auth.exchange_code(code)
-
-        # Use the sub or fall back to the Upstox user_id
-        user_id = state_data["sub"] if state_data["sub"] != "default" else (token_pair.user_id or "default")
-
-        store = _get_token_store()
-        store.save(user_id, "UPSTOX", token_pair)
-
-        # Persist to PostgreSQL for durability
-        try:
-            from quantioa.db.engine import get_session_factory
-            factory = get_session_factory()
-            async with factory() as db:
-                expires_dt = None
-                if token_pair.expires_at and token_pair.expires_at > 0:
-                    expires_dt = datetime.fromtimestamp(token_pair.expires_at, tz=timezone.utc)
-                await BrokerAccountRepo.upsert(
-                    db,
-                    user_id=uuid.UUID(user_id),
-                    broker_type="UPSTOX",
-                    broker_user_id=token_pair.user_id or "",
-                    api_key=client_id or "",
-                    api_secret=client_secret or "",
-                    redirect_uri=redirect_uri or "",
-                    access_token=token_pair.access_token,
-                    refresh_token=token_pair.refresh_token or "",
-                    token_expires_at=expires_dt,
-                    exchanges=token_pair.exchanges or [],
-                )
-                await db.commit()
-                logger.info("Upstox tokens persisted to PostgreSQL for user=%s", user_id)
-        except Exception as db_err:
-            logger.warning("Could not persist Upstox tokens to DB (non-fatal): %s", db_err, exc_info=True)
-
-        logger.info(
-            "Upstox OAuth complete: user=%s, upstox_user=%s, exchanges=%s",
-            user_id,
-            token_pair.user_id,
-            token_pair.exchanges,
-        )
-
-        return RedirectResponse(
-            url=f"{settings.frontend_url}{_validate_redirect_path(state_data['return_to'])}?broker=upstox&status=success",
-            status_code=307
-        )
-
-    except UpstoxAuthError as e:
-        logger.error("Upstox OAuth failed: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Upstox authentication failed: {e}",
-        )
-    finally:
-        await auth.close()
-
-
-# ── Zerodha OAuth2 ───────────────────────────────────────────────────────────
-
-
-@app.get("/oauth/zerodha/authorize")
-async def zerodha_authorize(
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    return_to: str = Query("/dashboard/settings"),
-):
-    """Generate Zerodha login URL."""
-    from quantioa.broker.zerodha_auth import ZerodhaOAuth2
-    import base64
-    import json
-
-    user_id = uuid.UUID(user["sub"])
-    acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_id, "ZERODHA")
-
-    if not acct or not acct.api_key:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Zerodha API credentials not configured. Please save credentials first.",
-        )
-
-    auth = ZerodhaOAuth2(
-        api_key=acct.api_key,
-        api_secret=acct.api_secret
-    )
-    url = auth.get_authorization_url()
-    
-    state_dict = {"sub": user["sub"], "return_to": return_to}
-    state_b64 = base64.urlsafe_b64encode(json.dumps(state_dict).encode("utf-8")).decode("utf-8")
-
-    return {"authorization_url": url, "state": state_b64}
-
-
-@app.get("/oauth/zerodha/callback")
-async def zerodha_callback(
-    request_token: str = Query(..., description="Request token from Zerodha callback"),
-    state: str = Query("", description="User ID"),
-    db: AsyncSession = Depends(get_db),
-):
-    """Handle Zerodha OAuth2 callback.
-
-    Exchanges the request_token for an access_token using
-    SHA-256 checksum authentication.
-    """
-    from quantioa.broker.zerodha_auth import ZerodhaAuthError, ZerodhaOAuth2
-    import base64
-    import json
-
-    # Decode state
-    state_data = {"sub": "default", "return_to": "/dashboard/settings"}
-    if state:
-        try:
-            padded_state = state + '=' * (-len(state) % 4)
-            decoded_bytes = base64.urlsafe_b64decode(padded_state.encode("utf-8"))
-            parsed = json.loads(decoded_bytes.decode("utf-8"))
-            if isinstance(parsed, dict):
-                state_data["sub"] = parsed.get("sub", state_data["sub"])
-                state_data["return_to"] = parsed.get("return_to", state_data["return_to"])
-        except Exception:
-            state_data["sub"] = state
-
-    # Fetch credentials from DB to initialize Auth
-    try:
-        user_uuid = uuid.UUID(state_data["sub"]) if state_data["sub"] != "default" else None
-    except ValueError:
-        user_uuid = None
-
-    api_key = None
-    api_secret = None
-
-    if user_uuid:
-        acct = await BrokerAccountRepo.get_by_user_and_broker(db, user_uuid, "ZERODHA")
-        if acct:
-            api_key = acct.api_key
-            api_secret = acct.api_secret
-
-    auth = ZerodhaOAuth2(
-        api_key=api_key,
-        api_secret=api_secret
-    )
-    try:
-        token_pair = await auth.exchange_token(request_token)
-
-        user_id = state_data["sub"] if state_data["sub"] != "default" else (token_pair.user_id or "default")
-
-        store = _get_token_store()
-        store.save(user_id, "ZERODHA", token_pair)
-
-        # Persist to PostgreSQL for durability
-        try:
-            from quantioa.db.engine import get_session_factory
-            factory = get_session_factory()
-            async with factory() as db:
-                expires_dt = None
-                if token_pair.expires_at and token_pair.expires_at > 0:
-                    expires_dt = datetime.fromtimestamp(token_pair.expires_at, tz=timezone.utc)
-                await BrokerAccountRepo.upsert(
-                    db,
-                    user_id=uuid.UUID(user_id),
-                    broker_type="ZERODHA",
-                    broker_user_id=token_pair.user_id or "",
-                    api_key=api_key or "",
-                    api_secret=api_secret or "",
-                    access_token=token_pair.access_token,
-                    refresh_token=token_pair.refresh_token or "",
-                    token_expires_at=expires_dt,
-                    exchanges=token_pair.exchanges or [],
-                )
-                await db.commit()
-                logger.info("Zerodha tokens persisted to PostgreSQL for user=%s", user_id)
-        except Exception as db_err:
-            logger.warning("Could not persist Zerodha tokens to DB (non-fatal): %s", db_err, exc_info=True)
-
-        logger.info(
-            "Zerodha OAuth complete: user=%s, zerodha_user=%s",
-            user_id,
-            token_pair.user_id,
-        )
-
-        return RedirectResponse(
-            url=f"{settings.frontend_url}{_validate_redirect_path(state_data['return_to'])}?broker=zerodha&status=success",
-            status_code=307
-        )
-
-    except ZerodhaAuthError as e:
-        logger.error("Zerodha OAuth failed: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Zerodha authentication failed: {e}",
-        )
-    finally:
-        await auth.close()
-
-
-# ── Broker Token Status ──────────────────────────────────────────────────────
-
-
-@app.get("/broker/status")
-async def broker_token_status(
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Check which broker accounts are linked for the current user.
-    
-    Queries PostgreSQL for durable broker connection state.
+    The user provides their Hyperliquid API Wallet credentials.
+    These are stored securely and used to execute trades on behalf
+    of the user WITHOUT withdrawal permissions.
     """
     user_id = user["sub"]
-    accounts = await BrokerAccountRepo.list_by_user(db, user_id)
+    wallet = user.get("wallet", "")
 
-    result = {
-        "user_id": user_id,
-        "upstox": {"connected": False},
-        "zerodha": {"connected": False},
+    store = _get_token_store()
+
+    from quantioa.broker.types import TokenPair
+    token_pair = TokenPair(
+        access_token=req.api_key,
+        refresh_token=req.api_secret,
+        user_id=wallet,
+    )
+    store.save(user_id, "HYPERLIQUID", token_pair)
+
+    logger.info(
+        "Hyperliquid sub-account connected: user=%s sub_account=%s",
+        user_id, req.sub_account_name,
+    )
+
+    return {
+        "status": "connected",
+        "exchange": "HYPERLIQUID",
+        "sub_account": req.sub_account_name,
+        "wallet": wallet,
     }
 
-    for acct in accounts:
-        key = acct.broker_type.lower()
-        if key in result:
-            is_expired = None
-            if acct.token_expires_at:
-                try:
-                    is_expired = acct.token_expires_at < datetime.now(timezone.utc)
-                except Exception:
-                    is_expired = None
-            result[key] = {
-                "connected": acct.is_active and bool(acct.access_token),
-                "broker_user_id": acct.broker_user_id or "",
-                "exchanges": acct.exchanges or [],
-                "connected_at": acct.connected_at.isoformat() if acct.connected_at else None,
-                "expired": is_expired,
-                "expires_at": acct.token_expires_at.isoformat() if acct.token_expires_at else None
-            }
 
-    return result
+@app.get("/wallet/status")
+async def wallet_status(user: dict = Depends(get_current_user)):
+    """Check Hyperliquid sub-account connection status."""
+    user_id = user["sub"]
+
+    store = _get_token_store()
+    token = store.load(user_id, "HYPERLIQUID")
+
+    return {
+        "user_id": user_id,
+        "wallet_address": user.get("wallet", ""),
+        "hyperliquid": {
+            "connected": token is not None,
+            "sub_account": "quantioa" if token else None,
+        },
+    }
+
+
+@app.delete("/wallet/disconnect")
+async def disconnect_wallet(user: dict = Depends(get_current_user)):
+    """Disconnect the Hyperliquid sub-account."""
+    user_id = user["sub"]
+
+    store = _get_token_store()
+    store.delete(user_id, "HYPERLIQUID")
+
+    logger.info("Hyperliquid disconnected for user %s", user_id)
+    return {"status": "disconnected", "exchange": "HYPERLIQUID"}
+
+
+# ── Performance Fee Tracking ──────────────────────────────────────────────────
+
+
+@app.get("/fees", response_model=PerformanceFeeResponse)
+async def get_performance_fees(user: dict = Depends(get_current_user)):
+    """Get performance fee summary for the current user.
+
+    Fee model: 20% of net positive P&L.
+    """
+    user_id = user["sub"]
+    fee_data = _performance_fees.get(user_id, {})
+
+    total_pnl = fee_data.get("total_pnl", 0.0)
+    fees_paid = fee_data.get("fees_paid", 0.0)
+
+    # Only charge on positive P&L
+    fees_accrued = max(0, total_pnl * 0.20) - fees_paid
+
+    return PerformanceFeeResponse(
+        total_pnl=total_pnl,
+        fee_rate=0.20,
+        fees_accrued=max(0, fees_accrued),
+        fees_paid=fees_paid,
+        net_pnl=total_pnl - fees_paid - max(0, fees_accrued),
+    )
+
+
+@app.post("/fees/record-pnl")
+async def record_pnl(
+    pnl_delta: float,
+    user: dict = Depends(get_current_user),
+):
+    """Record P&L delta for performance fee calculation (internal use)."""
+    user_id = user["sub"]
+
+    if user_id not in _performance_fees:
+        _performance_fees[user_id] = {
+            "total_pnl": 0.0,
+            "fees_accrued": 0.0,
+            "fees_paid": 0.0,
+        }
+
+    _performance_fees[user_id]["total_pnl"] += pnl_delta
+
+    return {"status": "recorded", "new_total_pnl": _performance_fees[user_id]["total_pnl"]}
 
 
 # ── API Keys ─────────────────────────────────────────────────────────────────
@@ -934,10 +682,8 @@ async def create_api_key(
     """
     user_id = user["sub"]
 
-    # Validate name
     name = _validate_key_name(req.name)
 
-    # Validate type
     key_type = req.type.lower()
     if key_type not in ("live", "sandbox"):
         raise HTTPException(
@@ -945,7 +691,6 @@ async def create_api_key(
             detail="Key type must be 'live' or 'sandbox'",
         )
 
-    # Validate permissions
     invalid_perms = set(req.permissions) - _VALID_API_KEY_PERMISSIONS
     if invalid_perms:
         raise HTTPException(
@@ -958,10 +703,8 @@ async def create_api_key(
             detail="At least one permission is required",
         )
 
-    # Check rate limit
     _check_key_creation_rate(user_id)
 
-    # Check max keys
     existing = [k for k in _api_keys.get(user_id, []) if k.get("active", True)]
     if len(existing) >= _MAX_KEYS_PER_USER:
         raise HTTPException(
@@ -969,7 +712,6 @@ async def create_api_key(
             detail=f"Maximum {_MAX_KEYS_PER_USER} active API keys per user",
         )
 
-    # Generate key
     prefix = "qk_live_" if key_type == "live" else "qk_sand_"
     raw_key = prefix + secrets.token_urlsafe(32)
     key_hash = _hash_api_key(raw_key)
@@ -993,7 +735,6 @@ async def create_api_key(
         _api_keys[user_id] = []
     _api_keys[user_id].append(record)
 
-    # Record rate limit
     _KEY_CREATION_ATTEMPTS[user_id].append(time.time())
 
     logger.info("API key created: user=%s key_id=%s name=%s type=%s", user_id, key_id, name, key_type)
@@ -1001,7 +742,7 @@ async def create_api_key(
     return ApiKeyResponse(
         id=key_id,
         name=name,
-        key=raw_key,  # Full key returned ONCE
+        key=raw_key,
         type=key_type,
         createdAt=now,
         lastUsed=None,
@@ -1028,37 +769,3 @@ async def revoke_api_key(
         status_code=status.HTTP_404_NOT_FOUND,
         detail="API key not found or already revoked",
     )
-
-
-@app.delete("/broker/{broker_type}/disconnect")
-async def disconnect_broker(
-    broker_type: str,
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Disconnect a broker account for the current user.
-    
-    Sets is_active=False and clears tokens from both Postgres and TokenStore.
-    """
-    user_id = user["sub"]
-    broker_upper = broker_type.upper()
-
-    if broker_upper not in ("UPSTOX", "ZERODHA"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unknown broker type: {broker_type}",
-        )
-
-    await BrokerAccountRepo.disconnect(db, user_id, broker_upper)
-    await db.commit()
-
-    # Also clear from in-memory TokenStore
-    try:
-        store = _get_token_store()
-        store.delete(user_id, broker_upper)
-    except Exception:
-        pass
-
-    logger.info("Broker %s disconnected for user %s", broker_upper, user_id)
-    return {"status": "disconnected", "broker": broker_upper}
-

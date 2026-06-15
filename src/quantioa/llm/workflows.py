@@ -153,7 +153,7 @@ async def node_sentiment_agent(state: TradingDecisionState) -> TradingDecisionSt
     """Agent 0: Market Sentiment & Context Analyst (Python Node)
     Reads cached MACRO sentiment to provide qualitative context before Technical evaluation.
     """
-    symbol = state.get("symbol", "NIFTY50")
+    symbol = state.get("symbol", "BTC/USDC:USDC")
 
     try:
         from quantioa.services.sentiment.cache import SentimentCache
@@ -187,19 +187,16 @@ async def node_sentiment_agent(state: TradingDecisionState) -> TradingDecisionSt
         }
     except Exception as e:
         logger.error("Sentiment cache read failed: %s", e)
-        # Fall back to mild bull bias (+0.35) matching Indian equity market
-        # direction in 2024–2025 rather than defaulting to a neutral 0.0
-        # which deprives the AI of any macro context.
-        _BULL_BIAS = 0.35
-        logger.info("Sentiment fallback: using bull-market bias (%+.2f)", _BULL_BIAS)
+        # Fall back to neutral (crypto has no structural directional bias)
+        _NEUTRAL = 0.0
+        logger.info("Sentiment fallback: using neutral (%+.2f)", _NEUTRAL)
         return {
             **state,
             "sentiment_text": (
                 "Macro sentiment data unavailable. "
-                "Defaulting to mild bullish bias (+0.35) based on "
-                "Indian equity market trend (NIFTY +12% YTD 2024)."
+                "Defaulting to neutral (0.0) for crypto markets."
             ),
-            "sentiment_score": _BULL_BIAS,
+            "sentiment_score": _NEUTRAL,
             "error": f"Sentiment cache read failed: {e}",
         }
 

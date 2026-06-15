@@ -56,35 +56,35 @@ def _format_sse(event_type: str, data: dict) -> str:
 
 
 def _find_data_file(timeframe: str = "3m", start_date: str | None = None, data_dir: str = "data") -> str | None:
-    """Find the best matching data file in data/upstox/ or data/nifty50/"""
+    """Find the best matching data file in data/hyperliquid/ or data/crypto/"""
     base = Path(data_dir)
 
-    upstox_dir = base / "upstox"
-    if upstox_dir.exists():
+    hl_dir = base / "hyperliquid"
+    if hl_dir.exists():
         if start_date:
             ym = start_date[:7]  # "2023-10-01" -> "2023-10"
             ym_flat = start_date[:7].replace("-", "")  # "202310"
             for pattern in [f"*{ym}*.csv", f"*{ym_flat}*.csv"]:
-                files = sorted(upstox_dir.glob(pattern))
+                files = sorted(hl_dir.glob(pattern))
                 if files:
                     logger.info("Data file selected by date %s: %s", start_date, files[-1].name)
                     return str(files[-1])
 
         for pattern in [
-            "NSE_FO_NIFTY_FUT_*.csv",               # ANY futures file (1m, 3m, etc.) — top priority
+            "CRYPTO_PERP_*.csv",               # ANY perp file (1m, 3m, etc.) — top priority
             f"*_{timeframe}_*.csv",                  # any timeframe-matched file
-            "NSE_FO_NIFTY_FUT_1m*.csv",             # 1m futures fallback (will be resampled)
+            "CRYPTO_PERP_*_1m*.csv",             # 1m fallback (will be resampled)
             "*.csv",                                 # any CSV
         ]:
-            files = sorted(upstox_dir.glob(pattern))
+            files = sorted(hl_dir.glob(pattern))
             if files:
                 logger.info("Data file selected: %s (pattern=%s)", files[-1].name, pattern)
                 return str(files[-1])
 
-    # Bundled daily NIFTY50 data — last resort
-    nifty_dir = base / "nifty50"
-    if nifty_dir.exists():
-        files = sorted(nifty_dir.glob("*.csv"))
+    # Bundled daily crypto data — last resort
+    crypto_dir = base / "crypto"
+    if crypto_dir.exists():
+        files = sorted(crypto_dir.glob("*.csv"))
         if files:
             logger.info("Data file selected (fallback): %s", files[-1].name)
             return str(files[-1])
@@ -95,7 +95,7 @@ def _find_data_file(timeframe: str = "3m", start_date: str | None = None, data_d
 @app.get("/stream")
 async def stream_backtest(
     capital: float = Query(default=10_000_000.0, description="Initial capital in INR"),
-    symbol: str = Query(default="NIFTY50", description="Symbol to backtest"),
+    symbol: str = Query(default="BTC/USDC:USDC", description="Symbol to backtest"),
     timeframe: str = Query(default="3m", description="Timeframe for the backtest"),
     start_date: str | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
     end_date: str | None = Query(default=None, description="End date (YYYY-MM-DD)"),
@@ -113,12 +113,12 @@ async def stream_backtest(
             status_code=400,
             detail=(
                 "No historical data found. Please either:\n"
-                "  1. Run: python scripts/fetch_upstox_history.py --instrument NSE_EQ|INE848E01016 --interval 3 --start 2025-03-01 --end 2025-03-31\n"
-                "  2. Or ensure data/nifty50/NIFTY50_2024.csv exists."
+                "  1. Run: python scripts/fetch_hyperliquid_history.py --instrument BTC/USDC:USDC --interval 3 --start 2025-03-01 --end 2025-03-31\n"
+                "  2. Or ensure data/crypto/BTC_USDC_2024.csv exists."
             ),
         )
 
-    logger.info("Starting SSE backtest stream with %s (capital=₹%.0f)", data_path, capital)
+    logger.info("Starting SSE backtest stream with %s (capital=$%.0f)", data_path, capital)
 
     async def event_generator():
         # ── Phase 1: Initialization ──────────────────────────────────
@@ -161,7 +161,7 @@ async def stream_backtest(
 
         # ── Instrument-aware position calibration ─────────────────────────
         # Read first close price to detect whether this is a futures contract
-        # (~₹22,000+ per unit) or an equity/ETF (~₹65–₹500 per unit).
+        # (~$22,000+ per unit) or an equity/ETF (~$65–$500 per unit).
         # This ensures quantity is correctly sized regardless of instrument type.
         _first_price = source.get_first_price()
 
@@ -175,7 +175,7 @@ async def stream_backtest(
             _lots = max(1, int((capital * 0.15) / _lot_exposure))
             qty = _lots * _lot_size
             logger.info(
-                "Futures mode: price=₹%.0f, lot_size=%d, lots=%d, qty=%d, exposure=₹%.0f",
+                "Futures mode: price=$%.0f, lot_size=%d, lots=%d, qty=%d, exposure=$%.0f",
                 _first_price, _lot_size, _lots, qty, _first_price * qty,
             )
         else:
@@ -183,7 +183,7 @@ async def stream_backtest(
             _exposure = capital * 0.05
             qty = max(1, int(_exposure / _first_price))
             logger.info(
-                "Equity mode: first_price=₹%.2f, qty=%d, exposure=₹%.0f",
+                "Equity mode: first_price=$%.2f, qty=%d, exposure=$%.0f",
                 _first_price, qty, _first_price * qty,
             )
 
@@ -199,7 +199,7 @@ async def stream_backtest(
         # Without this, the 3000-period EMA takes ~3000 ticks to converge,
         # making the macro_bull_trend anchor useless for the first 33% of data.
         loop.indicators.ema_3000._ema = _first_price
-        logger.info("EMA-3000 pre-seeded to ₹%.2f (cold-start fix)", _first_price)
+        logger.info("EMA-3000 pre-seeded to $%.2f (cold-start fix)", _first_price)
 
         # ── Regime-Adaptive Sizing Engine ────────────────────────────────
         # Replaces hardcoded lockouts with regime-driven parameters.
@@ -532,7 +532,7 @@ async def stream_backtest(
                                     "side": side_before,
                                     "price": event.close,
                                     "pnl": round(pnl, 2),
-                                    "message": f"🔒 AI EXIT {side_before} @ ₹{event.close:,.2f} | P&L: ₹{pnl:,.2f}",
+                                    "message": f"🔒 AI EXIT {side_before} @ ${event.close:,.2f} | P&L: ${pnl:,.2f}",
                                 })
 
                                 result["action"] = "EXIT_HANDLED"
@@ -559,7 +559,7 @@ async def stream_backtest(
                             elif is_extreme_bull and _last_winning_exit > 0 and event.close < _last_winning_exit:
                                 yield _format_sse("log", {
                                     "level": "ai_thought",
-                                    "message": f"⏳ Breakout gate: price ₹{event.close:,.0f} < last winning exit ₹{_last_winning_exit:,.0f}. Waiting for new high.",
+                                    "message": f"⏳ Breakout gate: price ${event.close:,.0f} < last winning exit ${_last_winning_exit:,.0f}. Waiting for new high.",
                                 })
                             else:
                                 confirmation = loop.confirmation.check(
@@ -676,8 +676,8 @@ async def stream_backtest(
                     "side": side,
                     "price": event.close,
                     "pnl": round(pnl, 2) if pnl else 0.0,
-                    "message": f"{'💸' if action == 'ENTRY' else '🔒'} {action} {side} @ ₹{event.close:,.2f}"
-                    + (f" | P&L: ₹{pnl:,.2f}" if pnl else ""),
+                    "message": f"{'💸' if action == 'ENTRY' else '🔒'} {action} {side} @ ${event.close:,.2f}"
+                    + (f" | P&L: ${pnl:,.2f}" if pnl else ""),
                 })
 
             # Send tick to frontend
@@ -700,12 +700,12 @@ async def stream_backtest(
                 "side": side_before,
                 "price": last_price_event.close,
                 "pnl": round(pnl, 2) if pnl else 0.0,
-                "message": f"🔒 END-OF-DATA EXIT {side_before} @ ₹{last_price_event.close:,.2f}"
-                + (f" | P&L: ₹{pnl:,.2f}" if pnl else ""),
+                "message": f"🔒 END-OF-DATA EXIT {side_before} @ ${last_price_event.close:,.2f}"
+                + (f" | P&L: ${pnl:,.2f}" if pnl else ""),
             })
             yield _format_sse("log", {
                 "level": "info",
-                "message": f"📊 Force-closed open {side_before} position at end of data. P&L: ₹{pnl:,.2f}",
+                "message": f"📊 Force-closed open {side_before} position at end of data. P&L: ${pnl:,.2f}",
             })
 
         trades_list = list(loop.kelly._trades)

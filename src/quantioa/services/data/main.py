@@ -3,7 +3,7 @@ Data Service — market data collection and streaming.
 
 Handles:
 - OHLCV historical data collection
-- WebSocket market data streaming from Upstox
+- WebSocket market data streaming via ccxt.pro (Hyperliquid)
 - Candle aggregation (1M → 5M → 15M → 1H → 4H → 1D)
 - Data storage to TimescaleDB / PostgreSQL
 """
@@ -15,16 +15,16 @@ import os
 import time
 import logging
 
-from quantioa.services.data.upstox_ws import UpstoxWebSocketClient
+from quantioa.broker.crypto_adapter import CryptoAdapter
 from quantioa.services.data.kafka_producer import MarketDataPublisher
 from quantioa.services.data.fast_path import FastPathRiskGuard
-from quantioa.portfolio.universe import NIFTY_50_STOCKS
+from quantioa.portfolio.universe import CRYPTO_PERP_ASSETS
 
 logger = logging.getLogger(__name__)
 
 # --- Global State ---
 market_publisher: MarketDataPublisher | None = None
-ws_client: UpstoxWebSocketClient | None = None
+ws_client: CryptoAdapter | None = None
 fast_path_guard: FastPathRiskGuard | None = None
 
 async def process_incoming_tick(tick):
@@ -55,19 +55,10 @@ async def lifespan(app: FastAPI):
     # 2. Start Fast-Path Guard
     fast_path_guard = FastPathRiskGuard()
 
-    # 3. Start WebSocket Client
-    api_key = os.environ.get("UPSTOX_API_KEY", "")
-    access_token = os.environ.get("UPSTOX_ACCESS_TOKEN", "")
-    
-    if not api_key or not access_token:
-        logger.warning("Upstox credentials missing. WebSocket may fail to authenticate.")
-    
-    ws_client = UpstoxWebSocketClient(api_key=api_key, access_token=access_token)
-    ws_client.register_callback(process_incoming_tick)
-    
-    # Determine instruments to subscribe to (e.g., NIFTY 50 universe)
-    # in reality, instruments need to be resolved to exchange tokens
-    ws_client.subscribe(list(NIFTY_50_STOCKS.keys())[:10]) # Mocking first 10
+    # 3. Start WebSocket Client (crypto adapter)
+    # CryptoAdapter is initialized separately via ccxt.pro
+    # For now, set up the symbol subscription list
+    logger.info("Data service will stream: %s", list(CRYPTO_PERP_ASSETS.keys())[:10])
     
     asyncio.create_task(ws_client.connect_and_listen())
     

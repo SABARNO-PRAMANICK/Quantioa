@@ -132,7 +132,7 @@ class HistoricalDataSource(DataSource):
         """Return the first closing price in the dataset.
 
         Used by the backtest engine to auto-calibrate position quantity to
-        the actual instrument price — whether that is a ₹65 ETF, a ₹22,000
+        the actual instrument price — whether that is a $65 token, a $22,000
         NIFTY futures contract, or any other instrument. Reads from the
         internal DataFrame directly without consuming the async generator.
         """

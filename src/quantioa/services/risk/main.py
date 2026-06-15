@@ -72,7 +72,7 @@ async def get_risk_metrics(user: dict[str, Any] = Depends(get_current_user), db:
         returns = returns[np.isfinite(returns)]
 
         if len(returns) > 1 and np.std(returns) > 0:
-            risk_free = 0.065 / 252  # Indian T-Bill daily
+            risk_free = 0.045 / 365  # US 10Y Treasury daily (crypto benchmark)
             sharpe_ratio = round(float((np.mean(returns) - risk_free) / np.std(returns) * np.sqrt(252)), 2)
 
             downside = returns[returns < 0]

@@ -1,167 +1,147 @@
+"""
+WebSocket Streamer — normalizes live exchange WebSocket feeds into MarketEvents.
+
+Crypto pivot: uses ccxt.pro watch_* methods via CryptoAdapter instead of
+raw Upstox protobuf decoding. The CryptoAdapter handles all exchange-specific
+normalization internally.
+
+Architecture:
+    CryptoAdapter.watch_ticks() → WebSocketStreamer → MarketEvent → callbacks
+"""
+
 import asyncio
-import json
-import websockets
 import logging
-from typing import List, Callable, Awaitable
+import time
+from typing import Callable, Awaitable
 
 from quantioa.engine.event_types import MarketEvent
-from quantioa.broker.proto.MarketDataFeed_pb2 import FeedResponse
-from google.protobuf.json_format import MessageToDict
+from quantioa.broker.crypto_adapter import CryptoAdapter
 
 logger = logging.getLogger(__name__)
 
+
 class WebSocketStreamer:
+    """Streams live market data from a CryptoAdapter into MarketEvent callbacks.
+
+    Uses the CryptoAdapter's watch_ticks() WebSocket generator for data.
+    Handles reconnection, backpressure, and event normalization.
+
+    Usage::
+
+        adapter = CryptoAdapter(user_id="0xabc...")
+        await adapter.connect()
+
+        streamer = WebSocketStreamer(adapter, symbols=["BTC/USDC:USDC", "ETH/USDC:USDC"])
+        streamer.register_callback(on_tick)
+        await streamer.start()
     """
-    Connects to live broker WebSockets (e.g., Upstox) and normalizes incoming binary/text payloads
-    into standard quantioa.engine.event_types.MarketEvent objects for the TradingLoop.
-    """
-    
-    def __init__(self, wss_url: str, auth_token: str):
-        self.wss_url = wss_url
-        self.auth_token = auth_token
-        self.connection = None
-        self._callbacks: List[Callable[[MarketEvent], Awaitable[None]]] = []
+
+    def __init__(
+        self,
+        adapter: CryptoAdapter,
+        symbols: list[str] | None = None,
+    ) -> None:
+        self._adapter = adapter
+        self._symbols = symbols or ["BTC/USDC:USDC", "ETH/USDC:USDC"]
+        self._callbacks: list[Callable[[MarketEvent], Awaitable[None]]] = []
         self._running = False
-        
-    def register_callback(self, callback: Callable[[MarketEvent], Awaitable[None]]):
+        self._tick_count = 0
+        self._last_tick_time: float = 0.0
+
+    def register_callback(self, callback: Callable[[MarketEvent], Awaitable[None]]) -> None:
         """Register a handler to receive live MarketEvents."""
         self._callbacks.append(callback)
-        
-    async def connect(self):
-        """Establish the WSS connection with auth headers."""
-        logger.info(f"Connecting to WSS: {self.wss_url}")
-        headers = {"Authorization": f"Bearer {self.auth_token}"}
-        
-        try:
-            self.connection = await websockets.connect(self.wss_url, extra_headers=headers)
-            logger.info("WebSocket connected successfully.")
-            self._running = True
-            asyncio.create_task(self._listen_loop())
-        except Exception as e:
-            logger.error(f"WebSocket connection failed: {e}")
-            raise
 
-    async def subscribe(self, instrument_keys: List[str]):
-        """Send a subscription payload."""
-        if not self.connection:
-            raise ConnectionError("Not connected to WSS")
-            
-        payload = {
-            "guid": "quantioa-sub",
-            "method": "sub",
-            "data": {
-                "mode": "full", # Full order book mode
-                "instrumentKeys": instrument_keys
-            }
-        }
-        await self.connection.send(json.dumps(payload).encode('utf-8'))
-        logger.info(f"Subscribed to {len(instrument_keys)} instruments.")
+    async def start(self) -> None:
+        """Start streaming ticks from the exchange.
 
-    async def _listen_loop(self):
-        """Background task receiving and decoding frames."""
-        try:
-            async for message in self.connection:
-                try:
-                    # Attempt JSON decode first (for control messages)
-                    data = json.loads(message)
-                except json.JSONDecodeError:
-                    # Protobuf binary frame from Upstox MarketDataFeed
-                    try:
-                        feed_response = FeedResponse()
-                        feed_response.ParseFromString(message)
-                        data = MessageToDict(feed_response, preserving_proto_field_name=True)
-                        
-                        # Data is structured like {"feeds": {"NSE_EQ|INE123": {"fullFeed": {"marketFF": {"ltpc": {"ltp": ...}}}}}}
-                        if "feeds" in data:
-                            for instrument_key, feed in data["feeds"].items():
-                                event = self._normalize_protobuf_feed(instrument_key, feed)
-                                if event:
-                                    for cb in self._callbacks:
-                                        asyncio.create_task(cb(event))
-                    except Exception as e:
-                        logger.warning(f"Failed to decode Protobuf frame: {e}")
-                        continue
-                else:
-                    # If it WAS JSON (e.g. initial connection success message)
-                    event = self._normalize_payload(data)
+        Runs indefinitely until stop() is called.
+        """
+        self._running = True
+        logger.info(
+            "WebSocketStreamer starting for %d symbols: %s",
+            len(self._symbols),
+            ", ".join(self._symbols),
+        )
+
+        while self._running:
+            try:
+                await self._stream_loop()
+            except Exception as e:
+                logger.error("WebSocket stream error: %s, reconnecting in 2s...", e)
+                await asyncio.sleep(2)
+
+    async def _stream_loop(self) -> None:
+        """Core streaming loop using CryptoAdapter's watch methods."""
+        assert self._adapter._exchange is not None
+
+        while self._running:
+            try:
+                # Watch tickers for all subscribed symbols
+                tickers = await self._adapter._exchange.watch_tickers(self._symbols)
+
+                for symbol, ticker in tickers.items():
+                    event = self._normalize_ticker(symbol, ticker)
                     if event:
+                        self._tick_count += 1
+                        self._last_tick_time = time.time()
+
+                        # Dispatch to all registered callbacks
                         for cb in self._callbacks:
                             asyncio.create_task(cb(event))
 
-        except websockets.exceptions.ConnectionClosed:
-            logger.warning("WebSocket closed unexpectedly. Attempting reconnect...")
-            self._running = False
-            asyncio.create_task(self._reconnect())
-
-    async def _reconnect(self):
-        """Exponential backoff reconnection."""
-        retries = 0
-        while not self._running and retries < 5:
-            await asyncio.sleep(2 ** retries)
-            try:
-                await self.connect()
-                # Tracking instrument_keys state would allow automatic resubscription here
+            except asyncio.CancelledError:
                 break
-            except Exception:
-                retries += 1
-        if not self._running:
-            logger.error("Failed to reconnect after multiple attempts.")
+            except Exception as e:
+                logger.warning("Tick processing error: %s", e)
+                await asyncio.sleep(0.1)
 
-    def _normalize_protobuf_feed(self, instrument_key: str, feed: dict) -> MarketEvent | None:
-        """Translates Upstox protobuf dict to MarketEvent."""
-        try:
-            if "fullFeed" in feed and "marketFF" in feed["fullFeed"]:
-                ff = feed["fullFeed"]["marketFF"]
-                ltpc = ff.get("ltpc", {})
-                market_level = ff.get("marketLevel", {})
-                bids_asks = market_level.get("bidAskQuote", [])
-                
-                best_bid = 0.0
-                best_ask = 0.0
-                best_bid_qty = 0
-                best_ask_qty = 0
-                
-                if bids_asks and len(bids_asks) > 0:
-                    best_bid = float(bids_asks[0].get("bidP", 0))
-                    best_bid_qty = int(bids_asks[0].get("bidQ", 0))
-                    best_ask = float(bids_asks[0].get("askP", 0))
-                    best_ask_qty = int(bids_asks[0].get("askQ", 0))
-
-                return MarketEvent(
-                    timestamp=ff.get("ltpc", {}).get("ltt", 0) / 1000.0,
-                    symbol=instrument_key,
-                    price=float(ltpc.get("ltp", 0)),
-                    volume=int(ff.get("vtt", 0)),
-                    bid=best_bid,
-                    ask=best_ask,
-                    bid_qty=best_bid_qty,
-                    ask_qty=best_ask_qty,
-                    is_historical=False
-                )
-        except Exception as e:
-            logger.warning(f"Failed to normalize protobuf payload: {e}")
-            return None
-
-    def _normalize_payload(self, raw: dict) -> MarketEvent | None:
-        """Translates basic JSON to Quantioa standard events (fallback)."""
+    def _normalize_ticker(self, symbol: str, ticker: dict) -> MarketEvent | None:
+        """Convert a ccxt ticker dict into a MarketEvent."""
         try:
             return MarketEvent(
-                timestamp=raw.get("timestamp_ms", 0) / 1000.0,
-                symbol=raw.get("instrument_token", "UNKNOWN"),
-                price=float(raw.get("last_price", 0)),
-                volume=int(raw.get("volume_traded_today", 0)),
-                bid=float(raw.get("best_bid", 0)),
-                ask=float(raw.get("best_ask", 0)),
-                bid_qty=int(raw.get("best_bid_qty", 0)),
-                ask_qty=int(raw.get("best_ask_qty", 0)),
-                is_historical=False
+                symbol=symbol,
+                timestamp=time.time(),
+                price=float(ticker.get("last", 0)),
+                open=float(ticker.get("open", 0) or 0),
+                high=float(ticker.get("high", 0) or 0),
+                low=float(ticker.get("low", 0) or 0),
+                close=float(ticker.get("last", 0)),
+                volume=float(ticker.get("baseVolume", 0) or 0),
+                bid=float(ticker.get("bid", 0) or 0),
+                ask=float(ticker.get("ask", 0) or 0),
+                is_historical=False,
             )
         except Exception as e:
-            logger.warning(f"Failed to normalize JSON payload: {e}")
+            logger.warning("Failed to normalize ticker for %s: %s", symbol, e)
             return None
 
-    async def close(self):
+    async def stop(self) -> None:
+        """Stop the streaming loop."""
         self._running = False
-        if self.connection:
-            await self.connection.close()
-            logger.info("WebSocket connection closed.")
+        logger.info(
+            "WebSocketStreamer stopped. Total ticks processed: %d",
+            self._tick_count,
+        )
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
+    @property
+    def tick_count(self) -> int:
+        return self._tick_count
+
+    @property
+    def last_tick_time(self) -> float:
+        return self._last_tick_time
+
+    def get_status(self) -> dict:
+        """Status for monitoring."""
+        return {
+            "running": self._running,
+            "symbols": self._symbols,
+            "tick_count": self._tick_count,
+            "last_tick_ago_sec": round(time.time() - self._last_tick_time, 1) if self._last_tick_time else None,
+            "callbacks": len(self._callbacks),
+        }

@@ -25,7 +25,7 @@ Mathematical foundation:
        VPIN = Σ|buy_vol_τ - sell_vol_τ| / (n × V)
 
 Constraint:
-    Upstox/Zerodha WebSocket provides OHLCV candles, not individual fills.
+    Exchange WebSocket provides OHLCV candles, not individual fills.
     BVC is used to approximate buy/sell classification from close-open spread.
 
 References:
@@ -122,7 +122,7 @@ class VPINCalculator:
         """Process a new OHLCV tick and return VPIN if a bucket just completed.
 
         Args:
-            tick: Incoming OHLCV tick from the broker WebSocket.
+            tick: Incoming OHLCV tick from the exchange WebSocket.
 
         Returns:
             VPIN value [0, 1] if a volume bucket completed this tick,
@@ -250,7 +250,7 @@ class VPINCalculator:
         return self._latest_vpin
 
     def _auto_reset(self) -> None:
-        """Auto-reset at midnight (IST) for a new trading day."""
+        """Auto-reset at midnight (UTC) for a new trading day."""
         today = time.strftime("%Y-%m-%d")
         if today != self._reset_date:
             self._reset_date = today

@@ -1,18 +1,18 @@
 """
-Universe definitions for stock selection.
-Provides statically grouped indices and dynamic filtering capabilities.
+Universe definitions for crypto perpetual trading.
+Provides statically grouped assets and dynamic filtering capabilities.
 """
 
 from typing import Dict, List, Set
 
 
 class Universe:
-    """Base class for market universes."""
+    """Base class for crypto asset universes."""
 
     def __init__(self, constituents: Dict[str, str]):
         """
         Args:
-            constituents: Mapping of symbol -> sector
+            constituents: Mapping of symbol -> sector/category
         """
         self._constituents = constituents
         self._sectors = set(constituents.values())
@@ -22,71 +22,70 @@ class Universe:
         return list(self._constituents.keys())
 
     def get_sector(self, symbol: str) -> str:
-        """Returns the sector for a given symbol, or 'Unknown' if not found."""
-        return self._constituents.get(symbol, "Unknown")
+        """Returns the sector/category for a given symbol, or 'Unknown' if not found."""
+        # Try exact match first
+        if symbol in self._constituents:
+            return self._constituents[symbol]
+        # Try base asset extraction (BTC/USDC:USDC -> BTC)
+        base = symbol.split("/")[0] if "/" in symbol else symbol
+        for sym, sector in self._constituents.items():
+            if sym.startswith(base):
+                return sector
+        return "Unknown"
 
     def get_symbols_by_sector(self, sector: str) -> List[str]:
-        """Returns all symbols belonging to a specific sector."""
+        """Returns all symbols belonging to a specific sector/category."""
         return [sym for sym, sec in self._constituents.items() if sec == sector]
 
 
-# Static representation of NIFTY 50 universe with sample sectors.
-# Ideally this would be loaded from a DB or API.
-NIFTY_50_STOCKS = {
-    "RELIANCE": "Energy",
-    "TCS": "IT",
-    "HDFCBANK": "Financial Services",
-    "ICICIBANK": "Financial Services",
-    "BHARTIARTL": "Telecommunication",
-    "SBIN": "Financial Services",
-    "INFY": "IT",
-    "L&T": "Construction",
-    "ITC": "Fast Moving Consumer Goods",
-    "BAJFINANCE": "Financial Services",
-    "HINDUNILVR": "Fast Moving Consumer Goods",
-    "LT": "Construction", # Sometimes mapped this way
-    "AXISBANK": "Financial Services",
-    "KOTAKBANK": "Financial Services",
-    "TATAMOTORS": "Automobile and Auto Components",
-    "MARUTI": "Automobile and Auto Components",
-    "M&M": "Automobile and Auto Components",
-    "SUNPHARMA": "Healthcare",
-    "HCLTECH": "IT",
-    "ASIANPAINT": "Consumer Durables",
-    "TITAN": "Consumer Durables",
-    "NTPC": "Power",
-    "TATASTEEL": "Metals & Mining",
-    "ULTRACEMCO": "Construction Materials",
-    "BAJAJFINSV": "Financial Services",
-    "ADANIENT": "Metals & Mining",
-    "WIPRO": "IT",
-    "POWERGRID": "Power",
-    "COALINDIA": "Metals & Mining",
-    "ONGC": "Energy",
-    "HDFCLIFE": "Financial Services",
-    "HEROMOTOCO": "Automobile and Auto Components",
-    "HINDALCO": "Metals & Mining",
-    "TECHM": "IT",
-    "EICHERMOT": "Automobile and Auto Components",
-    "TATACONSUM": "Fast Moving Consumer Goods",
-    "JSWSTEEL": "Metals & Mining",
-    "GRASIM": "Construction Materials",
-    "DRREDDY": "Healthcare",
-    "CIPLA": "Healthcare",
-    "SBILIFE": "Financial Services",
-    "BRITANNIA": "Fast Moving Consumer Goods",
-    "BAJAJ-AUTO": "Automobile and Auto Components",
-    "APOLLOHOSP": "Healthcare",
-    "ADANIPORTS": "Services",
-    "INDUSINDBK": "Financial Services",
-    "DIVISLAB": "Healthcare",
-    "BPCL": "Energy",
-    "SHRIRAMFIN": "Financial Services",
-    "TRENT": "Services",
-    "BEML": "Capital Goods"
+# Hyperliquid perpetual universe with sector classification.
+# Symbols use ccxt format: BASE/QUOTE:SETTLEMENT
+CRYPTO_PERP_ASSETS = {
+    # Layer 1 — Core
+    "BTC/USDC:USDC": "Layer 1",
+    "ETH/USDC:USDC": "Layer 1",
+
+    # Layer 1 — Alt L1
+    "SOL/USDC:USDC": "Layer 1 Alt",
+    "AVAX/USDC:USDC": "Layer 1 Alt",
+    "SUI/USDC:USDC": "Layer 1 Alt",
+    "APT/USDC:USDC": "Layer 1 Alt",
+    "NEAR/USDC:USDC": "Layer 1 Alt",
+    "SEI/USDC:USDC": "Layer 1 Alt",
+
+    # DeFi
+    "AAVE/USDC:USDC": "DeFi",
+    "UNI/USDC:USDC": "DeFi",
+    "MKR/USDC:USDC": "DeFi",
+    "LINK/USDC:USDC": "Oracle",
+    "SNX/USDC:USDC": "DeFi",
+
+    # Layer 2
+    "ARB/USDC:USDC": "Layer 2",
+    "OP/USDC:USDC": "Layer 2",
+    "MATIC/USDC:USDC": "Layer 2",
+
+    # Meme / High Vol
+    "DOGE/USDC:USDC": "Meme",
+    "PEPE/USDC:USDC": "Meme",
+    "WIF/USDC:USDC": "Meme",
+
+    # Infrastructure
+    "FIL/USDC:USDC": "Infrastructure",
+    "RENDER/USDC:USDC": "AI/Compute",
+    "FET/USDC:USDC": "AI/Compute",
+    "TAO/USDC:USDC": "AI/Compute",
 }
 
-class Nifty50Universe(Universe):
-    """NIFTY 50 Trading Universe."""
+
+class CryptoPerpUniverse(Universe):
+    """Hyperliquid Perpetual Futures Trading Universe."""
     def __init__(self):
-        super().__init__(NIFTY_50_STOCKS)
+        super().__init__(CRYPTO_PERP_ASSETS)
+
+
+# Backward compatibility — keep as default universe
+class Nifty50Universe(Universe):
+    """Legacy alias — maps to CryptoPerpUniverse for backward compatibility."""
+    def __init__(self):
+        super().__init__(CRYPTO_PERP_ASSETS)

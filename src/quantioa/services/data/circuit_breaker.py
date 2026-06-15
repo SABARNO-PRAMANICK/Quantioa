@@ -47,7 +47,7 @@ class DataFeedCircuitBreaker:
 
     Usage::
 
-        breaker = DataFeedCircuitBreaker(redis_client, "upstox")
+        breaker = DataFeedCircuitBreaker(redis_client, "hyperliquid")
 
         # In the WebSocket receive loop:
         try:
@@ -65,7 +65,7 @@ class DataFeedCircuitBreaker:
     def __init__(
         self,
         redis_client: aioredis.Redis,
-        broker_name: str = "upstox",
+        broker_name: str = "hyperliquid",
         fail_max: int | None = None,
         timeout_seconds: int | None = None,
     ) -> None:
@@ -93,7 +93,7 @@ class DataFeedCircuitBreaker:
         """Return True if trading / reconnection is currently allowed.
 
         Called before every loop iteration in the swarm orchestrator and
-        before every WebSocket reconnect attempt in upstox_ws.py.
+        before every WebSocket reconnect attempt.
         """
         state = await self.get_state()
 

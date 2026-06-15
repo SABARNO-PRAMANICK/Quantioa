@@ -104,7 +104,7 @@ async def process_csv(file_path: str, symbol: str, db_url: str, batch_size: int 
 def main():
     parser = argparse.ArgumentParser(description="Ingest historical tick/candle data into TimescaleDB.")
     parser.add_argument("--file", required=True, help="Path to CSV file")
-    parser.add_argument("--symbol", required=True, help="Trading symbol (e.g. RELIANCE)")
+    parser.add_argument("--symbol", required=True, help="Trading symbol (e.g. BTC/USDC:USDC)")
     parser.add_argument("--db-url", required=True, help="Postgres connection string")
     parser.add_argument("--batch-size", type=int, default=10000, help="Batch size for inserts")
     

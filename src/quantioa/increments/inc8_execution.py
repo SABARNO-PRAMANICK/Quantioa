@@ -54,7 +54,7 @@ class SlippagePrediction:
     """Result of a slippage prediction."""
 
     predicted_bps: float  # basis points
-    predicted_cost: float  # absolute ₹ cost
+    predicted_cost: float  # absolute $ cost
     liquidity_ratio: float  # order_size / visible_liquidity
     volatility_multiplier: float
     confidence: float  # 0-1, how confident we are in the prediction
