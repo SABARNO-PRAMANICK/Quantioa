@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from quantioa.db.models import (
     AIDecisionLog,
     AuditTrail,
-    BrokerAccount,
+    WalletConnection,
     PerformanceSnapshot,
     Trade,
     User,
@@ -41,16 +41,14 @@ class UserRepo:
     async def create(
         db: AsyncSession,
         *,
-        email: str,
-        password_hash: str,
+        wallet_address: str,
         role: str = "FREE_TRADER",
-        full_name: str | None = None,
+        display_name: str | None = None,
     ) -> User:
         user = User(
-            email=email,
-            password_hash=password_hash,
+            wallet_address=wallet_address,
             role=role,
-            full_name=full_name,
+            display_name=display_name,
         )
         db.add(user)
         await db.flush()
@@ -61,8 +59,8 @@ class UserRepo:
         return await db.get(User, user_id)
 
     @staticmethod
-    async def get_by_email(db: AsyncSession, email: str) -> User | None:
-        result = await db.execute(select(User).where(User.email == email))
+    async def get_by_wallet_address(db: AsyncSession, wallet_address: str) -> User | None:
+        result = await db.execute(select(User).where(User.wallet_address == wallet_address))
         return result.scalar_one_or_none()
 
     @staticmethod
@@ -77,24 +75,6 @@ class UserRepo:
     async def update_role(db: AsyncSession, user_id: uuid.UUID, role: str) -> None:
         await db.execute(
             update(User).where(User.id == user_id).values(role=role)
-        )
-
-    @staticmethod
-    async def set_kyc_verified(
-        db: AsyncSession,
-        user_id: uuid.UUID,
-        pan_number: str,
-        full_name: str,
-    ) -> None:
-        await db.execute(
-            update(User)
-            .where(User.id == user_id)
-            .values(
-                pan_number=pan_number,
-                full_name=full_name,
-                kyc_verified_at=datetime.now(timezone.utc),
-                is_verified=True,
-            )
         )
 
     @staticmethod
@@ -117,7 +97,7 @@ class UserRepo:
 # ── Broker Account Repository ────────────────────────────────────────────────
 
 
-class BrokerAccountRepo:
+class WalletConnectionRepo:
     """CRUD for user broker connections."""
 
     @staticmethod
@@ -125,47 +105,30 @@ class BrokerAccountRepo:
         db: AsyncSession,
         *,
         user_id: uuid.UUID,
-        broker_type: str,
-        broker_user_id: str = "",
-        api_key: str = "",
-        api_secret: str = "",
-        redirect_uri: str = "",
-        access_token: str = "",
-        refresh_token: str = "",
-        token_expires_at: datetime | None = None,
-        exchanges: dict | None = None,
-    ) -> BrokerAccount:
+        exchange_type: str,
+        sub_account_address: str = "",
+        is_authorized: bool = False,
+    ) -> WalletConnection:
         """Insert or update a broker account for a user."""
         result = await db.execute(
-            select(BrokerAccount).where(
-                BrokerAccount.user_id == user_id,
-                BrokerAccount.broker_type == broker_type,
+            select(WalletConnection).where(
+                WalletConnection.user_id == user_id,
+                WalletConnection.exchange_type == exchange_type,
             )
         )
         account = result.scalar_one_or_none()
 
         if account:
-            account.broker_user_id = broker_user_id
-            if api_key: account.api_key = api_key
-            if api_secret: account.api_secret = api_secret
-            if redirect_uri: account.redirect_uri = redirect_uri
-            account.access_token = access_token
-            account.refresh_token = refresh_token
-            account.token_expires_at = token_expires_at
-            account.exchanges = exchanges
-            account.last_refreshed_at = datetime.now(timezone.utc)
+            account.sub_account_address = sub_account_address
+            account.is_authorized = is_authorized
+            if is_authorized:
+                account.authorized_at = datetime.now(timezone.utc)
         else:
-            account = BrokerAccount(
+            account = WalletConnection(
                 user_id=user_id,
-                broker_type=broker_type,
-                broker_user_id=broker_user_id,
-                api_key=api_key,
-                api_secret=api_secret,
-                redirect_uri=redirect_uri,
-                access_token=access_token,
-                refresh_token=refresh_token,
-                token_expires_at=token_expires_at,
-                exchanges=exchanges,
+                exchange_type=exchange_type,
+                sub_account_address=sub_account_address,
+                is_authorized=is_authorized,
             )
             db.add(account)
 
@@ -173,13 +136,13 @@ class BrokerAccountRepo:
         return account
 
     @staticmethod
-    async def get_by_user_and_broker(
-        db: AsyncSession, user_id: uuid.UUID, broker_type: str
-    ) -> BrokerAccount | None:
+    async def get_by_user_and_exchange(
+        db: AsyncSession, user_id: uuid.UUID, exchange_type: str
+    ) -> WalletConnection | None:
         result = await db.execute(
-            select(BrokerAccount).where(
-                BrokerAccount.user_id == user_id,
-                BrokerAccount.broker_type == broker_type,
+            select(WalletConnection).where(
+                WalletConnection.user_id == user_id,
+                WalletConnection.exchange_type == exchange_type,
             )
         )
         return result.scalar_one_or_none()
@@ -187,20 +150,20 @@ class BrokerAccountRepo:
     @staticmethod
     async def list_by_user(
         db: AsyncSession, user_id: uuid.UUID
-    ) -> list[BrokerAccount]:
+    ) -> list[WalletConnection]:
         result = await db.execute(
-            select(BrokerAccount).where(BrokerAccount.user_id == user_id)
+            select(WalletConnection).where(WalletConnection.user_id == user_id)
         )
         return list(result.scalars().all())
 
     @staticmethod
     async def disconnect(
-        db: AsyncSession, user_id: uuid.UUID, broker_type: str
+        db: AsyncSession, user_id: uuid.UUID, exchange_type: str
     ) -> None:
         await db.execute(
-            delete(BrokerAccount).where(
-                BrokerAccount.user_id == user_id,
-                BrokerAccount.broker_type == broker_type,
+            delete(WalletConnection).where(
+                WalletConnection.user_id == user_id,
+                WalletConnection.exchange_type == exchange_type,
             )
         )
 

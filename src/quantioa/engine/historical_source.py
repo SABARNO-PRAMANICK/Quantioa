@@ -153,7 +153,7 @@ class HistoricalDataSource(DataSource):
             return 100.0
         return float(self._df["close"].iloc[0])
 
-    def get_events(self) -> AsyncGenerator[MarketEvent, None]:
+    async def get_events(self) -> AsyncGenerator[MarketEvent, None]:
         """Yield one MarketEvent per OHLCV row, sorted by timestamp."""
         if self._df is None:
             self._df = self._load()

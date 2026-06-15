@@ -34,16 +34,16 @@ logger = logging.getLogger(__name__)
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 
-_DEFAULT_SLIPPAGE_MULTIPLIER = 0.5  # basis-point multiplier
-_TWAP_MIN_SLICES = 2
-_TWAP_MAX_SLICES = 20
-_VWAP_MIN_SLICES = 3
-_VWAP_MAX_SLICES = 30
+_DEFAULT_SLIPPAGE_MULTIPLIER = 1.0  # Increased for crypto perps (wider spreads)
+_TWAP_MIN_SLICES = 5
+_TWAP_MAX_SLICES = 40
+_VWAP_MIN_SLICES = 5
+_VWAP_MAX_SLICES = 50
 
 # Thresholds for automatic strategy selection
-_LARGE_ORDER_LIQUIDITY_RATIO = 0.15  # order > 15% of visible liquidity
-_URGENT_SLIPPAGE_THRESHOLD_BPS = 5.0  # accept up to 5 bps for market orders
-_HIGH_SLIPPAGE_THRESHOLD_BPS = 20.0  # above this, always use algo execution
+_LARGE_ORDER_LIQUIDITY_RATIO = 0.10  # order > 10% of visible liquidity
+_URGENT_SLIPPAGE_THRESHOLD_BPS = 2.0  # Tightened: accept only up to 2 bps for market orders
+_HIGH_SLIPPAGE_THRESHOLD_BPS = 10.0  # Tightened: above 10 bps, always use algo execution
 
 
 # ── Slippage Predictor ─────────────────────────────────────────────────────────

@@ -81,14 +81,14 @@ class WebSocketStreamer:
                 tickers = await self._adapter._exchange.watch_tickers(self._symbols)
 
                 for symbol, ticker in tickers.items():
-                    event = self._normalize_ticker(symbol, ticker)
+                    event = self._normalize_ticker(symbol, ticker) # type: ignore
                     if event:
                         self._tick_count += 1
                         self._last_tick_time = time.time()
 
                         # Dispatch to all registered callbacks
                         for cb in self._callbacks:
-                            asyncio.create_task(cb(event))
+                            asyncio.create_task(cb(event)) # type: ignore
 
             except asyncio.CancelledError:
                 break

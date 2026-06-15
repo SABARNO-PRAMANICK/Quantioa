@@ -6,6 +6,7 @@ import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 
 import { api } from '../lib/api';
+import { getToken } from '../lib/auth';
 
 // ── Error Boundary for individual widgets ────────────────────────────────────
 class WidgetErrorBoundary extends React.Component {
@@ -98,6 +99,24 @@ export default function DashboardPage() {
     api.get('/risk/portfolio-metrics')
       .then(setMetrics)
       .catch((err) => console.error('Failed to fetch metrics', err));
+      
+    // Connect to Live Gateway
+    const token = getToken();
+    const ws = new WebSocket(`ws://localhost:8000/api/v1/gateway/ws/dashboard?token=${token}`);
+    
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === 'dashboard_update') {
+          // You can use data.prices and data.activeSymbols to update live charts
+          console.log("Live Dashboard Update received:", data);
+        }
+      } catch (err) {
+        console.error("WS parse error", err);
+      }
+    };
+    
+    return () => ws.close();
   }, []);
 
   // Default Grid Layout

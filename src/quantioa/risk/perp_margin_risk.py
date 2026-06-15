@@ -425,7 +425,8 @@ class PerpMarginRisk:
                 continue  # Adding to same position is fine
 
             # Check both directions in correlation matrix
-            pair = tuple(sorted([new_asset, existing_asset]))
+            sorted_assets = sorted([new_asset, existing_asset])
+            pair = (sorted_assets[0], sorted_assets[1])
             corr = _CORR.get(pair, 0.5)  # Default 0.5 for unknown pairs
 
             if corr > max_correlation:

@@ -71,15 +71,10 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 # ── Public aliases (backward compatible) ─────────────────────────────────────
 # These are properties that create on first access.
 
-
-@property
-def engine():
-    return get_engine()
-
-
-@property
-def AsyncSessionLocal():
-    return get_session_factory()
+# These are properties that create on first access.
+# NOTE: Module-level properties are not valid in Python, replaced with alias variables
+engine = get_engine
+AsyncSessionLocal = get_session_factory
 
 
 # ── FastAPI dependency ───────────────────────────────────────────────────────

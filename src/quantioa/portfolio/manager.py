@@ -64,7 +64,7 @@ class PortfolioManager:
         symbol: str,
         total_equity: float,
         current_positions: Dict[str, float],
-        base_allocation_pct: Optional[float] = None
+        base_allocation_pct: float | None = None
     ) -> float:
         """Calculate capital to allocate to a trade."""
         return self.allocator.calculate_allocation(

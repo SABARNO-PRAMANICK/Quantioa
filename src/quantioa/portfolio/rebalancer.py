@@ -14,8 +14,8 @@ class PortfolioRebalancer:
 
     def __init__(self, universe: Universe):
         self.universe = universe
-        self.max_per_stock_pct = settings.max_per_stock_pct
-        self.max_per_sector_pct = settings.max_per_sector_pct
+        self.max_per_stock_pct = settings.max_per_asset_pct
+        self.max_per_sector_pct = getattr(settings, "max_per_sector_pct", 0.40)
         
         # Buffer before triggering an immediate rebalance (e.g. 20% limit + 5% drift = 25% threshold)
         self.drift_buffer_pct = 0.05

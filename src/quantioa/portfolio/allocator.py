@@ -15,9 +15,9 @@ class AssetAllocator:
     def __init__(self, universe: Universe):
         self.universe = universe
         self.max_positions = settings.max_positions
-        self.max_per_stock_pct = settings.max_per_stock_pct
-        self.max_per_sector_pct = settings.max_per_sector_pct
-        self.min_cash_reserve_pct = settings.min_cash_reserve_pct
+        self.max_per_stock_pct = settings.max_per_asset_pct
+        self.max_per_sector_pct = getattr(settings, "max_per_sector_pct", 0.40)
+        self.min_cash_reserve_pct = getattr(settings, "min_cash_reserve_pct", 0.05)
 
     def can_allocate(
         self,
@@ -54,7 +54,7 @@ class AssetAllocator:
         symbol: str,
         total_equity: float,
         current_positions: Dict[str, float],
-        base_allocation_pct: float = None
+        base_allocation_pct: float | None = None
     ) -> float:
         """
         Calculate the absolute capital amount to allocate to a trade.
