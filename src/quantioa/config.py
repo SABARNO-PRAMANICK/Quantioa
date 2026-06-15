@@ -26,26 +26,12 @@ class Settings(BaseSettings):
     env: Environment = Environment.DEVELOPMENT
     log_level: str = "INFO"
 
-    # --- Upstox Broker API ---
-    upstox_api_key: str = ""
-    upstox_api_secret: str = ""
-    upstox_redirect_uri: str = "http://localhost:8000/api/v1/oauth/upstox/callback"
-    upstox_base_url: str = "https://api.upstox.com/v2"
-    upstox_hft_base_url: str = "https://api-hft.upstox.com/v3"
-    upstox_auth_url: str = "https://api.upstox.com/v2/login/authorization/dialog"
-    upstox_token_url: str = "https://api.upstox.com/v2/login/authorization/token"
-    upstox_ws_url: str = "wss://api.upstox.com/v2/feed/market-data-feed"
-    upstox_ws_market_auth_url: str = "https://api.upstox.com/v3/feed/market-data-feed/authorize"
-    upstox_ws_portfolio_url: str = "wss://api.upstox.com/v2/feed/portfolio-stream-feed"
-    upstox_sandbox_mode: bool = False
-    upstox_webhook_enabled: bool = False
-
-    # --- Zerodha Broker API ---
-    zerodha_api_key: str = ""
-    zerodha_api_secret: str = ""
-    zerodha_redirect_uri: str = "http://localhost:8000/api/v1/oauth/zerodha/callback"
-    zerodha_base_url: str = "https://api.kite.trade"
-    zerodha_auth_url: str = "https://kite.zerodha.com/connect/login"
+    # --- Hyperliquid Exchange ---
+    hyperliquid_api_wallet_key: str = ""  # API Wallet private key (trade-only, no withdraw)
+    hyperliquid_vault_address: str = ""   # Vault address (Phase 2)
+    hyperliquid_mainnet: bool = False      # False = testnet
+    hyperliquid_default_leverage: int = 5
+    hyperliquid_margin_type: str = "ISOLATED"  # ISOLATED or CROSS
 
 
     # --- OpenRouter (AI model + Perplexity) ---
@@ -76,13 +62,15 @@ class Settings(BaseSettings):
     # --- Frontend ---
     frontend_url: str = "http://localhost:3000"
 
-    # --- Trading Defaults ---
-    default_stop_loss_pct: float = 2.0
+    # --- Trading Defaults (Crypto Perps) ---
+    max_trailing_drawdown_pct: float = 0.6   # Portfolio-level circuit breaker
+    liquidation_cushion_pct: float = 2.0     # Min distance from P_liq
     default_kelly_fraction: float = 0.25
     max_daily_loss_pct: float = 2.0
     max_weekly_drawdown_pct: float = 5.0
     trading_loop_interval_seconds: int = 30
     min_trade_history_for_kelly: int = 20
+    performance_fee_pct: float = 20.0        # 20% of user profits
 
     # --- Circuit Breaker Thresholds ---
     zscore_anomaly_threshold: float = 3.0
@@ -107,8 +95,8 @@ class Settings(BaseSettings):
 
     # --- Portfolio Allocator Constraints ---
     max_positions: int = 6
-    max_per_stock_pct: float = 0.20
-    max_per_sector_pct: float = 0.35
+    max_per_asset_pct: float = 0.40
+    max_correlated_exposure_pct: float = 0.60
     min_cash_reserve_pct: float = 0.15
     correlation_threshold: float = 0.7
 
@@ -116,8 +104,7 @@ class Settings(BaseSettings):
     swarm_worker_count: int = 5
     swarm_heartbeat_interval_seconds: int = 120
     swarm_heartbeat_top_n: int = 5
-    swarm_market_open_time: str = "09:15"
-    swarm_market_close_time: str = "15:30"
+    # Market is 24/7 for crypto — no open/close times
 
     # --- Dynamic Volatility Caps ---
     vol_cap_low_atr_max_trades: int = 10
@@ -151,42 +138,19 @@ class Settings(BaseSettings):
 # ─── Tier-Based Rate Limits & Quotas ───────────────────────────────────────────
 
 
-class TierLimits:
-    """Resource quotas per subscription tier."""
+class UserLimits:
+    """Resource quotas for connected users (per-user managed accounts)."""
 
-    TIERS: dict[str, dict] = {
-        "FREE": {
-            "api_calls_per_hour": 100,
-            "max_strategies": 2,
-            "live_trading": False,
-            "max_capital": Decimal("0"),
-            "llm_calls_per_day": 50,
-            "max_concurrent_positions": 1,
-            "max_broker_accounts": 1,
-        },
-        "PRO": {
-            "api_calls_per_hour": 1_000,
-            "max_strategies": 10,
-            "live_trading": True,
-            "max_capital": Decimal("500_000"),
-            "llm_calls_per_day": 1_000,
-            "max_concurrent_positions": 5,
-            "max_broker_accounts": 3,
-        },
-        "PREMIUM": {
-            "api_calls_per_hour": 10_000,
-            "max_strategies": 100,
-            "live_trading": True,
-            "max_capital": None,  # Unlimited
-            "llm_calls_per_day": 50_000,
-            "max_concurrent_positions": 50,
-            "max_broker_accounts": 10,
-        },
+    DEFAULTS: dict[str, object] = {
+        "max_strategies": 10,
+        "live_trading": True,
+        "llm_calls_per_day": 5_000,
+        "max_concurrent_positions": 10,
     }
 
     @classmethod
-    def get(cls, tier: str) -> dict:
-        return cls.TIERS.get(tier.upper(), cls.TIERS["FREE"])
+    def get(cls) -> dict:
+        return cls.DEFAULTS
 
 
 # Singleton settings instance

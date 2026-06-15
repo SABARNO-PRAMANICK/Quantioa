@@ -1,9 +1,9 @@
 """
-Paper Trading Adapter — simulated broker for testing.
+Paper Trading Adapter — simulated exchange for testing.
 
 Tracks virtual positions, P&L, and order history without
-touching any real broker API. Behaves identically to UpstoxAdapter
-so the trading loop doesn't know the difference.
+touching any real exchange API. Behaves identically to CryptoAdapter
+so the trading engine doesn't know the difference.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ class PaperTradingAdapter(BrokerAdapter):
         await adapter.connect()
 
         # Set current prices (simulate market data)
-        adapter.set_price("NIFTY50", 22150.0)
+        adapter.set_price("BTC/USDC:USDC", 67150.0)
 
         # Place orders like a real broker
         resp = await adapter.place_order(order)
@@ -92,7 +92,7 @@ class PaperTradingAdapter(BrokerAdapter):
 
     async def connect(self) -> None:
         self._connected = True
-        logger.info("Paper trading connected (capital: ₹%.0f)", self._initial_capital)
+        logger.info("Paper trading connected (capital: $%.0f)", self._initial_capital)
 
     async def disconnect(self) -> None:
         self._connected = False
@@ -138,7 +138,7 @@ class PaperTradingAdapter(BrokerAdapter):
                 self._cash += pos.entry_price * pos.quantity + pnl
                 del self._positions[symbol]
                 logger.info(
-                    "PAPER CLOSE %s %s @ ₹%.2f | P&L: ₹%.2f",
+                    "PAPER CLOSE %s %s @ $%.2f | P&L: $%.2f",
                     side, symbol, price, pnl,
                 )
             else:
@@ -156,7 +156,7 @@ class PaperTradingAdapter(BrokerAdapter):
                 timestamp=time.time(),
             )
             self._cash -= price * qty
-            logger.info("PAPER OPEN %s %s x%d @ ₹%.2f", side, symbol, qty, price)
+            logger.info("PAPER OPEN %s %s x%d @ $%.2f", side, symbol, qty, price)
 
         paper_order = PaperOrder(
             order_id=order_id,
@@ -334,13 +334,45 @@ class PaperTradingAdapter(BrokerAdapter):
 
         return (
             f"=== Paper Trading Summary ===\n"
-            f"Initial Capital: ₹{self._initial_capital:,.0f}\n"
-            f"Cash:            ₹{self._cash:,.0f}\n"
-            f"Unrealized P&L:  ₹{unrealized:,.0f}\n"
-            f"Realized P&L:    ₹{self._realized_pnl:,.0f}\n"
-            f"Total Equity:    ₹{total:,.0f}\n"
+            f"Initial Capital: ${self._initial_capital:,.0f}\n"
+            f"Cash:            ${self._cash:,.0f}\n"
+            f"Unrealized P&L:  ${unrealized:,.0f}\n"
+            f"Realized P&L:    ${self._realized_pnl:,.0f}\n"
+            f"Total Equity:    ${total:,.0f}\n"
             f"Return:          {pnl_pct:+.2f}%\n"
             f"Open Positions:  {len(self._positions)}\n"
             f"Total Orders:    {len(self._orders)}"
         )
+
+    # ─── Perpetual-Specific (Simulated) ───────────────────────────────────
+
+    async def get_mark_price(self, symbol: str) -> float:
+        """Paper mark price = current price with small basis."""
+        price = self._prices.get(symbol, 0.0)
+        return price * 1.0001  # Simulate tiny mark-index basis
+
+    async def get_funding_rate(self, symbol: str) -> float:
+        """Paper funding rate = flat 0.01% (neutral market)."""
+        return 0.0001
+
+    async def set_leverage(self, symbol: str, leverage: int) -> bool:
+        """Paper leverage set — always succeeds."""
+        logger.info("PAPER LEVERAGE %s → %dx", symbol, leverage)
+        return True
+
+    async def get_liquidation_price(self, symbol: str) -> float | None:
+        """Paper liquidation price based on 5x leverage simulation."""
+        if symbol not in self._positions:
+            return None
+        pos = self._positions[symbol]
+        price = pos.entry_price
+        # Simplified: liq price at ~20% move against (5x leverage)
+        if pos.side == "LONG":
+            return price * 0.80
+        return price * 1.20
+
+    async def set_margin_mode(self, symbol: str, mode: str) -> bool:
+        """Paper margin mode set — always succeeds."""
+        logger.info("PAPER MARGIN MODE %s → %s", symbol, mode)
+        return True
 

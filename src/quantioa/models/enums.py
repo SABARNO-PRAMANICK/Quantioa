@@ -45,11 +45,10 @@ class PositionStatus(str, Enum):
 
 
 class ProductType(str, Enum):
-    """Upstox product types."""
+    """Perpetual margin types."""
 
-    INTRADAY = "I"
-    DELIVERY = "D"
-    MTF = "MTF"
+    ISOLATED_MARGIN = "ISOLATED"
+    CROSS_MARGIN = "CROSS"
 
 
 class OrderValidity(str, Enum):
@@ -60,16 +59,10 @@ class OrderValidity(str, Enum):
 
 
 class MarketSegment(str, Enum):
-    """Exchange market segments."""
+    """Crypto market segments."""
 
-    NSE_EQ = "NSE_EQ"
-    BSE_EQ = "BSE_EQ"
-    NSE_FO = "NSE_FO"
-    BSE_FO = "BSE_FO"
-    MCX_FO = "MCX_FO"
-    NCD_FO = "NCD_FO"
-    BCD_FO = "BCD_FO"
-    NSE_COM = "NSE_COM"
+    PERP = "PERP"    # Perpetual futures
+    SPOT = "SPOT"    # Spot trading
 
 
 # ─── Volatility & Regimes ─────────────────────────────────────────────────────
@@ -150,24 +143,12 @@ class SentimentType(str, Enum):
 class UserRole(str, Enum):
     SYSTEM_ADMIN = "SYSTEM_ADMIN"
     PLATFORM_ADMIN = "PLATFORM_ADMIN"
-    BROKER_ADMIN = "BROKER_ADMIN"
-    INSTITUTION_ADMIN = "INSTITUTION_ADMIN"
-    FREE_TRADER = "FREE_TRADER"
-    PRO_TRADER = "PRO_TRADER"
-    PREMIUM_TRADER = "PREMIUM_TRADER"
-
-
-class SubscriptionTier(str, Enum):
-    FREE = "FREE"
-    PRO = "PRO"
-    PREMIUM = "PREMIUM"
-    ENTERPRISE = "ENTERPRISE"
+    TRADER = "TRADER"  # Standard wallet-connected user
 
 
 class BrokerType(str, Enum):
-    UPSTOX = "UPSTOX"
-    ZERODHA = "ZERODHA"
-    SHOONJE = "SHOONJE"
+    HYPERLIQUID = "HYPERLIQUID"
+    DYDX = "DYDX"
 
 
 class RiskTolerance(str, Enum):

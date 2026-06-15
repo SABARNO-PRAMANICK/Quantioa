@@ -1,27 +1,26 @@
 """
 Broker Factory — creates broker adapters based on configuration.
+
+Crypto pivot: supports Hyperliquid (Phase 1) and dYdX (Phase 2).
+Per-user sub-account model via API Wallet authorization.
 """
 
 from __future__ import annotations
 
 from quantioa.broker.base import BrokerAdapter
-from quantioa.broker.token_store import TokenStore
-from quantioa.broker.upstox_adapter import UpstoxAdapter
-from quantioa.broker.zerodha_adapter import ZerodhaAdapter
+from quantioa.broker.crypto_adapter import CryptoAdapter
 from quantioa.models.enums import BrokerType
 
 
 def get_broker_adapter(
     user_id: str,
     broker_type: BrokerType | str,
-    token_store: TokenStore,
 ) -> BrokerAdapter:
-    """Create a broker adapter instance.
+    """Create a broker adapter instance for the given exchange.
 
     Args:
-        user_id: The user ID (e.g., database ID or internal ID).
-        broker_type: Enum or string (UPSTOX, ZERODHA).
-        token_store: Initialized TokenStore instance.
+        user_id: The user ID (wallet address or internal ID).
+        broker_type: Enum or string (HYPERLIQUID, DYDX).
 
     Returns:
         Instance of BrokerAdapter.
@@ -35,10 +34,10 @@ def get_broker_adapter(
         except ValueError:
             raise ValueError(f"Unknown broker type: {broker_type}")
 
-    if broker_type == BrokerType.UPSTOX:
-        return UpstoxAdapter(user_id=user_id, token_store=token_store)
-    
-    elif broker_type == BrokerType.ZERODHA:
-        return ZerodhaAdapter(user_id=user_id, token_store=token_store)
+    if broker_type == BrokerType.HYPERLIQUID:
+        return CryptoAdapter(user_id=user_id)
+
+    if broker_type == BrokerType.DYDX:
+        raise NotImplementedError("dYdX adapter not yet implemented")
 
     raise ValueError(f"Unsupported broker type: {broker_type}")

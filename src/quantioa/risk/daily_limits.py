@@ -32,7 +32,7 @@ class DailyLimitTracker:
         if self._daily_pnl <= -self._max_loss_amount:
             self._halted = True
             logger.warning(
-                "DAILY LIMIT HIT: ₹%.0f loss (%.1f%% of ₹%.0f)",
+                "DAILY LIMIT HIT: $%.0f loss (%.1f%% of $%.0f)",
                 abs(self._daily_pnl), self._max_loss_pct, self._capital,
             )
 

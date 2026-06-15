@@ -3,15 +3,13 @@ Position-level risk management — ATR-based trailing stops.
 
 Each open position gets a trailing stop that adjusts with ATR.
 
-Key design decisions (post-whipsaw audit):
-  - ATR Floor: On sub-5-minute timeframes, raw ATR produces absurdly tight
-    stops (~15 NIFTY points on 3m candles = 0.08% of price). We enforce a
-    minimum stop distance of 0.4% of entry price (~80 pts on NIFTY ~20k).
+Key design decisions:
+  - ATR Floor: On sub-5-minute timeframes, raw ATR produces tight stops.
+    We enforce a minimum stop distance of 0.3% of entry price.
   - Trailing ATR: Uses max(entry_atr, current_atr) so that the trailing
     stop never self-tightens during trending compression.
   - Close-based evaluation: Stops are only triggered when the candle CLOSE
-    breaches the stop level, not on intra-bar wicks. This is standard
-    institutional practice to avoid noise-induced exits.
+    breaches the stop level, not on intra-bar wicks.
 """
 
 from __future__ import annotations
@@ -22,9 +20,8 @@ from dataclasses import dataclass, field
 logger = logging.getLogger(__name__)
 
 # Minimum stop distance as a fraction of entry price.
-# 0.004 = 0.4% → ~80 points on NIFTY at ₹20,000.
-# This prevents 3-minute ATR noise from producing suicidal stops.
-_MIN_STOP_DISTANCE_PCT = 0.004
+# 0.003 = 0.3% — prevents noise on low-timeframe crypto candles.
+_MIN_STOP_DISTANCE_PCT = 0.003
 
 
 @dataclass
@@ -84,24 +81,17 @@ class PositionRiskManager:
         custom_stop_price: float | None = None,
         custom_target_price: float | None = None,
         natr: float = 0.0,
-        is_extreme_bull: bool = False,
     ) -> StopLevel:
-        """Register a new position and set initial stop with Volatility Matrix native logic."""
-        if is_extreme_bull:
-            base_multiplier = 5.0    # EXTREME BULL RUN - massive wide stop
-            min_pct = 0.012          # 1.2% floor (~250 pts on NIFTY) to survive extreme intraday chop
-            custom_target_price = None  # Force letting profits run indefinitely
-            custom_stop_price = None    # Force ignoring tight AI stops
-            logger.info("EXTREME_BULL active: Forcing 5.0x ATR wide trailing stop (1.2%% floor) and disabling AI tight stops/TPs.")
+        """Register a new position and set initial stop with volatility-adaptive logic."""
+        min_pct = _MIN_STOP_DISTANCE_PCT
+
+        # Baseline volatility mapping
+        if natr > 0.20:
+            base_multiplier = 3.0    # CRISIS
+        elif natr > 0.15:
+            base_multiplier = 2.5    # ELEVATED
         else:
-            min_pct = _MIN_STOP_DISTANCE_PCT
-            # Baseline volatility mapping fallback
-            if natr > 0.20:
-                base_multiplier = 3.0    # CRISIS
-            elif natr > 0.15:
-                base_multiplier = 2.5    # ELEVATED
-            else:
-                base_multiplier = 2.0    # CALM (Lower than the generic 3.5, enforces precision)
+            base_multiplier = 2.0    # CALM
 
         if custom_stop_price is not None:
             # Respect AI-provided stop, but still enforce the floor
@@ -114,7 +104,7 @@ class PositionRiskManager:
                 else:
                     stop = entry_price + min_distance
                 logger.info(
-                    "AI stop ₹%.2f too tight (%.1f pts < floor %.1f pts). Widened to ₹%.2f",
+                    "AI stop $%.2f too tight (%.1f < floor %.1f). Widened to $%.2f",
                     custom_stop_price, sl_dist, min_distance, stop,
                 )
             else:
@@ -138,7 +128,7 @@ class PositionRiskManager:
             side=side,
             entry_price=entry_price,
             stop_price=round(stop, 2),
-            entry_atr=effective_entry_atr,  # freeze the FLOORED ATR for trailing
+            entry_atr=effective_entry_atr,
             target_price=round(custom_target_price, 2) if custom_target_price else None,
             atr_multiplier=eff_mult,
             highest_since_entry=entry_price,
@@ -149,7 +139,7 @@ class PositionRiskManager:
         stop_dist = abs(entry_price - stop)
         stop_pct = stop_dist / entry_price * 100 if entry_price > 0 else 0
         logger.info(
-            "Stop set for %s %s: ₹%.2f (dist=%.1f pts / %.3f%%) (Target: %s)",
+            "Stop set for %s %s: $%.2f (dist=%.4f / %.3f%%) (Target: %s)",
             side, symbol, stop, stop_dist, stop_pct, custom_target_price,
         )
         return sl
