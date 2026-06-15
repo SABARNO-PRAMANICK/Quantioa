@@ -12,7 +12,8 @@ import logging
 from typing import Any
 
 import litellm
-from litellm import Router, RateLimitError, ContextWindowExceededError
+from litellm.router import Router
+from litellm.exceptions import RateLimitError, ContextWindowExceededError
 
 from quantioa.config import settings
 
@@ -106,7 +107,7 @@ async def chat_with_reasoning(
         async with _concurrency_limit:
             response = await quant_router.acompletion(
                 model=target_model,
-                messages=messages,
+                messages=messages, # type: ignore
                 temperature=temperature,
                 seed=4299,
                 max_tokens=max_tokens,
@@ -220,7 +221,7 @@ async def swarm_inference(
         async with _concurrency_limit:
             response = await quant_router.acompletion(
                 model=target_model,
-                messages=messages,
+                messages=messages, # type: ignore
                 temperature=temperature,
                 seed=4299,
                 max_tokens=max_tokens,

@@ -39,6 +39,7 @@ import logging
 from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
 from quantioa.llm.client import chat_continuation, chat_with_reasoning, sentiment_query
 from quantioa.prompts import optimization as opt_prompts
@@ -64,6 +65,7 @@ class TradingDecisionState(TypedDict, total=False):
     macro_state: dict[str, Any]
     sentiment_text: str
     sentiment_score: float
+    sentiment_factors: dict[str, float]
     
     technical_signal: str            # BUY/SELL/HOLD from tech agent
     technical_confidence: float
@@ -178,11 +180,11 @@ async def node_sentiment_agent(state: TradingDecisionState) -> TradingDecisionSt
             "sentiment_text": sentiment.summary,
             "sentiment_score": sentiment.score,
             "sentiment_factors": {
-                "domestic_macro": sentiment.factors.domestic_macro,
-                "global_cues": sentiment.factors.global_cues,
-                "sector_specific": sentiment.factors.sector_specific,
-                "institutional_flows": sentiment.factors.institutional_flows,
-                "technical_context": sentiment.factors.technical_context,
+                "on_chain_flows": sentiment.factors.on_chain_flows,
+                "global_macro": sentiment.factors.global_macro,
+                "regulatory": sentiment.factors.regulatory,
+                "defi_ecosystem": sentiment.factors.defi_ecosystem,
+                "derivatives_positioning": sentiment.factors.derivatives_positioning,
             }
         }
     except Exception as e:
@@ -256,7 +258,7 @@ async def node_pm_orchestrator(state: TradingDecisionState) -> TradingDecisionSt
         "reasoning": state.get("technical_reasoning", ""),
     }
 
-def build_trading_decision_graph() -> StateGraph:
+def build_trading_decision_graph() -> CompiledStateGraph:
     """Build the LangGraph Decentralized Trading Agent Workflow.
 
     Returns a compiled graph that can be invoked with:

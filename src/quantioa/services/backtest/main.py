@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from quantioa.broker.paper_adapter import PaperTradingAdapter
+from quantioa.broker.crypto_backtest_adapter import CryptoBacktestAdapter
 from quantioa.engine.historical_source import HistoricalDataSource
 from quantioa.engine.trading_loop import TradingLoop
 from quantioa.backtest.regime_detector import RegimeDetector, MarketCycle
@@ -99,6 +100,7 @@ async def stream_backtest(
     timeframe: str = Query(default="3m", description="Timeframe for the backtest"),
     start_date: str | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
     end_date: str | None = Query(default=None, description="End date (YYYY-MM-DD)"),
+    scenario: str | None = Query(default=None, description="Historical Regime Scenario (e.g., ftx_collapse)"),
     throttle_ms: int = Query(default=50, ge=10, le=500, description="Delay between events in ms"),
 ):
     """Stream a live backtest via Server-Sent Events.
@@ -107,14 +109,24 @@ async def stream_backtest(
     against historical data. When the periodic AI fallback triggers,
     it invokes the real LangGraph multi-agent workflow (OpenRouter LLM).
     """
-    data_path = _find_data_file(timeframe=timeframe, start_date=start_date)
+    data_path = None
+    if scenario:
+        clean_sym = symbol.replace("/", "_").replace(":", "_")
+        json_path = Path(f"data/historical/{scenario}_{clean_sym}.json")
+        if json_path.exists():
+            data_path = str(json_path)
+            logger.info("Found JSON regime file: %s", data_path)
+    
+    if not data_path:
+        data_path = _find_data_file(timeframe=timeframe, start_date=start_date)
+
     if not data_path:
         raise HTTPException(
             status_code=400,
             detail=(
                 "No historical data found. Please either:\n"
-                "  1. Run: python scripts/fetch_hyperliquid_history.py --instrument BTC/USDC:USDC --interval 3 --start 2025-03-01 --end 2025-03-31\n"
-                "  2. Or ensure data/crypto/BTC_USDC_2024.csv exists."
+                "  1. Provide a valid 'scenario' to run crypto regimes\n"
+                "  2. Or ensure data/crypto/ fallback data exists."
             ),
         )
 
@@ -136,13 +148,13 @@ async def stream_backtest(
             end_date=end_date,
             resample_minutes=resample_minutes,
         )
-        broker = PaperTradingAdapter(initial_capital=capital)
+        broker = CryptoBacktestAdapter(initial_capital=capital)
 
         # Mount the real LangGraph AI workflow
         ai_graph = None
         if _LANGGRAPH_AVAILABLE:
             try:
-                ai_graph = build_trading_decision_graph()
+                ai_graph = build_trading_decision_graph() # type: ignore
                 yield _format_sse("log", {
                     "level": "info",
                     "message": "🧠 LangGraph Multi-Agent AI Workflow mounted successfully.",
@@ -164,6 +176,7 @@ async def stream_backtest(
         # (~$22,000+ per unit) or an equity/ETF (~$65–$500 per unit).
         # This ensures quantity is correctly sized regardless of instrument type.
         _first_price = source.get_first_price()
+        _lot_size = 1
 
         if _first_price >= 10_000:
             # Futures-grade sizing: derive lot size from actual instrument price.
@@ -213,10 +226,9 @@ async def stream_backtest(
         )
 
         # ── Scenario-Aware Sentiment Pre-Seeding ───────────────────────────
-        # When running historical backtests via UI, we must inject period-appropriate
-        # sentiment into the loop's cache to avoid lookahead bias (fetching today's news)
+        # Scenario-Aware Sentiment Pre-Seeding
+        _preseed = None
         try:
-            _preseed = None
             if start_date:
                 if start_date.startswith("2026-03"): # iran_war
                     _preseed = {"score": -0.7, "confidence": 0.9, "summary": "US-Iran War Crisis"}
@@ -276,8 +288,22 @@ async def stream_backtest(
         # ── Fix 2: Anti-Martingale Position Scaling ──────────────────────
         # Halve position size on each consecutive loss. Reset on a win.
         _consecutive_losses: int = 0
+        
+        last_funding_time = 0.0
+        last_price_event = None
 
         async for event in source.get_events():
+            last_price_event = event
+            # Sync CryptoBacktestAdapter clock
+            broker.set_mock_time(event.timestamp)
+            
+            # Check 8-Hour Funding
+            if last_funding_time == 0.0:
+                last_funding_time = event.timestamp
+            elif event.timestamp - last_funding_time >= 8 * 3600:
+                broker.trigger_funding_event()
+                last_funding_time = event.timestamp
+
             current_date = datetime.fromtimestamp(event.timestamp).date()
             if last_date is not None and current_date != last_date:
                 loop.indicators.reset_session()
@@ -688,8 +714,7 @@ async def stream_backtest(
 
         # ── Phase 3: Final Summary ───────────────────────────────────
         # Force-close any open position at end of data so P&L is realized
-        if loop._in_position:
-            last_price_event = event  # 'event' is the last tick from the loop
+        if loop._in_position and last_price_event is not None:
             side_before = loop._position_side
             pnl = await loop._close_position(last_price_event, reason="END_OF_DATA")
             current_equity = loop.risk.current_equity

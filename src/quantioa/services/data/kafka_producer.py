@@ -25,7 +25,7 @@ class MarketDataPublisher:
         """Initialize the Kafka producer connection."""
         try:
             self._producer = AIOKafkaProducer(
-                bootstrap_servers=settings.kafka_bootstrap_servers.split(","),
+                bootstrap_servers=settings.kafka_bootstrap_servers,
                 value_serializer=lambda v: json.dumps(v).encode("utf-8"),
                 acks=self._acks,
                 client_id="quantioa-data-publisher",

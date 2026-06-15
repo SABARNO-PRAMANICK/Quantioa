@@ -172,8 +172,8 @@ class TickBuffer:
         book = OrderBookSnapshot(
             symbol=symbol,
             timestamp=tick.timestamp,
-            bids=[OrderBookLevel(price=tick.low, quantity=tick.volume * 0.5)],
-            asks=[OrderBookLevel(price=tick.high, quantity=tick.volume * 0.5)],
+            bids=[OrderBookLevel(price=tick.low, quantity=int(tick.volume * 0.5))],
+            asks=[OrderBookLevel(price=tick.high, quantity=int(tick.volume * 0.5))],
         )
         ofi_result = self._ofi_analyzers[symbol].analyze(book)
         ofi_value = ofi_result.ofi
@@ -235,6 +235,7 @@ class TickBuffer:
             "signal_price_above_vwap": snapshot.signal_price_above_vwap,
         })
 
+        assert self._redis is not None
         pipe = self._redis.pipeline(transaction=False)
         tick_key = f"ticks:{symbol}"
         meta_key = f"ticks:meta:{symbol}"

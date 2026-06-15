@@ -13,7 +13,7 @@ class DataSource(ABC):
     """Abstract base class for all market data ingestion."""
 
     @abstractmethod
-    async def get_events(self) -> AsyncGenerator[MarketEvent, None]:
+    def get_events(self) -> AsyncGenerator[MarketEvent, None]:
         """Yield market events sequentially."""
         pass
     

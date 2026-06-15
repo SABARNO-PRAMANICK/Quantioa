@@ -192,6 +192,7 @@ class SwarmOrchestrator:
                 # Crypto trades 24/7 — no market hours check needed
 
                 # Fetch top-N volatile symbols from Redis leaderboard
+                assert self._tick_buffer is not None
                 top_symbols = await self._tick_buffer.get_top_volatile_symbols(
                     n=settings.swarm_heartbeat_top_n
                 )
@@ -246,6 +247,8 @@ class SwarmOrchestrator:
                     continue
 
                 try:
+                    assert self._redis is not None
+                    assert self._memory is not None
                     proposal = await execute_deep_dive(
                         task=task,
                         worker_id=worker_id,

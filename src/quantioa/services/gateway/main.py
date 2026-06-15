@@ -57,7 +57,7 @@ async def _kafka_consumer_loop():
             from aiokafka import AIOKafkaConsumer
             consumer = AIOKafkaConsumer(
                 "market.ticks",
-                bootstrap_servers=settings.kafka_bootstrap_servers.split(","),
+                bootstrap_servers=settings.kafka_bootstrap_servers,
                 value_deserializer=lambda m: json.loads(m.decode()),
                 auto_offset_reset="latest",
                 group_id="gateway-ws-broadcast",
@@ -67,7 +67,7 @@ async def _kafka_consumer_loop():
             backoff = 1.0  # reset on success
             try:
                 async for msg in consumer:
-                    data = msg.value
+                    data = msg.value or {}
                     symbol = data.get("symbol", "")
                     ltp = data.get("ltp") or data.get("close", 0)
                     if symbol and ltp:
@@ -267,7 +267,7 @@ async def kill_switch_status():
             status_code=503,
             content={"detail": "Kill switch module not loaded"},
         )
-    return _kill_switch.status()
+    return _kill_switch.status() # type: ignore
 
 
 @app.post("/api/v1/trading/kill-switch")
@@ -286,21 +286,21 @@ async def toggle_kill_switch(request: Request):
 
     if action == "halt":
         if user_id:
-            _kill_switch.activate_user(user_id, reason=reason, activated_by="dashboard")
+            _kill_switch.activate_user(user_id, reason=reason, activated_by="dashboard") # type: ignore
         else:
-            _kill_switch.activate_global(reason=reason, activated_by="dashboard")
+            _kill_switch.activate_global(reason=reason, activated_by="dashboard") # type: ignore
     elif action == "resume":
         if user_id:
-            _kill_switch.deactivate_user(user_id)
+            _kill_switch.deactivate_user(user_id) # type: ignore
         else:
-            _kill_switch.deactivate_global()
+            _kill_switch.deactivate_global() # type: ignore
     else:
         return JSONResponse(
             status_code=400,
             content={"detail": "action must be 'halt' or 'resume'"},
         )
 
-    return _kill_switch.status()
+    return _kill_switch.status() # type: ignore
 
 
 # ─── WebSocket Dashboard Endpoint ──────────────────────────────────────────────
@@ -402,6 +402,7 @@ async def _proxy(request: Request, service: str, path: str) -> Response:
     forward_headers["x-request-id"] = request_id
 
     try:
+        assert _http_client is not None
         req = _http_client.build_request(
             method=request.method,
             url=target_url,

@@ -20,6 +20,9 @@ from quantioa.api.security import get_current_user
 from quantioa.db.engine import get_db
 from quantioa.db.crud import TradeRepo, PerformanceSnapshotRepo
 from quantioa.db.models import User
+import logging
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quantioa Risk Service", version="0.1.0")
 

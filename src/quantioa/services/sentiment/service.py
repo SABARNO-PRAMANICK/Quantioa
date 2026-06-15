@@ -299,6 +299,8 @@ class SentimentService:
         def _safe_float(v: dict | float | str | None) -> float:
             if isinstance(v, dict):
                 return float(v.get("score", 0.0))
+            if v is None:
+                return 0.0
             try:
                 return float(v)
             except (ValueError, TypeError):

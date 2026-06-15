@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:3000"
 
     # --- Trading Defaults (Crypto Perps) ---
+    default_stop_loss_pct: float = 2.0
     max_trailing_drawdown_pct: float = 0.6   # Portfolio-level circuit breaker
     liquidation_cushion_pct: float = 2.0     # Min distance from P_liq
     default_kelly_fraction: float = 0.25

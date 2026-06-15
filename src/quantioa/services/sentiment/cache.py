@@ -65,7 +65,7 @@ class SentimentCache:
                     decode_responses=True,
                     socket_connect_timeout=3,
                 )
-                await self._redis.ping()
+                await self._redis.ping() # type: ignore
                 self._connected = True
                 logger.info("Sentiment cache connected to Redis: %s", self._redis_url)
             except Exception as e:

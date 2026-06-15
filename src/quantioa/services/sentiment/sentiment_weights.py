@@ -24,39 +24,39 @@ logger = logging.getLogger(__name__)
 # Rows MUST sum to 1.0.
 _REGIME_WEIGHTS: dict[VolatilityRegime, dict[str, float]] = {
     VolatilityRegime.EXTREME_LOW_VOL: {
-        "domestic_macro": 0.10,
-        "global_cues": 0.10,
-        "sector_specific": 0.30,  # Dominates in calm markets
-        "institutional_flows": 0.30,
-        "technical_context": 0.20,
+        "on_chain_flows": 0.30,
+        "global_macro": 0.10,
+        "regulatory": 0.10,
+        "defi_ecosystem": 0.30,
+        "derivatives_positioning": 0.20,
     },
     VolatilityRegime.LOW_VOL: {
-        "domestic_macro": 0.15,
-        "global_cues": 0.15,
-        "sector_specific": 0.25,
-        "institutional_flows": 0.25,
-        "technical_context": 0.20,
+        "on_chain_flows": 0.25,
+        "global_macro": 0.15,
+        "regulatory": 0.15,
+        "defi_ecosystem": 0.25,
+        "derivatives_positioning": 0.20,
     },
     VolatilityRegime.NORMAL: {
-        "domestic_macro": 0.20,
-        "global_cues": 0.20,
-        "sector_specific": 0.20,
-        "institutional_flows": 0.20,
-        "technical_context": 0.20,
+        "on_chain_flows": 0.20,
+        "global_macro": 0.20,
+        "regulatory": 0.20,
+        "defi_ecosystem": 0.20,
+        "derivatives_positioning": 0.20,
     },
     VolatilityRegime.HIGH_VOL: {
-        "domestic_macro": 0.25,
-        "global_cues": 0.30,  # Global panic/euphoria matters more
-        "sector_specific": 0.10,
-        "institutional_flows": 0.20,
-        "technical_context": 0.15,
+        "on_chain_flows": 0.20,
+        "global_macro": 0.30,
+        "regulatory": 0.25,
+        "defi_ecosystem": 0.10,
+        "derivatives_positioning": 0.15,
     },
     VolatilityRegime.EXTREME_VOL: {
-        "domestic_macro": 0.30,
-        "global_cues": 0.35,  # Dominates in extreme markets
-        "sector_specific": 0.05,
-        "institutional_flows": 0.15,
-        "technical_context": 0.15,
+        "on_chain_flows": 0.15,
+        "global_macro": 0.35,
+        "regulatory": 0.30,
+        "defi_ecosystem": 0.05,
+        "derivatives_positioning": 0.15,
     },
 }
 
@@ -82,11 +82,11 @@ class SentimentWeighter:
         weights = _REGIME_WEIGHTS.get(regime, _REGIME_WEIGHTS[VolatilityRegime.NORMAL])
 
         weighted_sum = (
-            factors.domestic_macro * weights["domestic_macro"]
-            + factors.global_cues * weights["global_cues"]
-            + factors.sector_specific * weights["sector_specific"]
-            + factors.institutional_flows * weights["institutional_flows"]
-            + factors.technical_context * weights["technical_context"]
+            factors.on_chain_flows * weights["on_chain_flows"]
+            + factors.global_macro * weights["global_macro"]
+            + factors.regulatory * weights["regulatory"]
+            + factors.defi_ecosystem * weights["defi_ecosystem"]
+            + factors.derivatives_positioning * weights["derivatives_positioning"]
         )
 
         # Cap between -1.0 and 1.0 just in case

@@ -82,7 +82,7 @@ async def lifespan(app: FastAPI):
     loop = asyncio.get_event_loop()
     kafka_consumer = AIOKafkaConsumer(
         "market_data",
-        bootstrap_servers=settings.kafka_bootstrap_servers.split(","),
+        bootstrap_servers=settings.kafka_bootstrap_servers,
         loop=loop,
         value_deserializer=lambda x: json.loads(x.decode('utf-8'))
     )
@@ -184,7 +184,7 @@ async def process_ticks():
 
     try:
         async for msg in kafka_consumer:
-            data = msg.value
+            data = msg.value or {}
             symbol = data.get("symbol")
             
             # --- Latency Tracking ---

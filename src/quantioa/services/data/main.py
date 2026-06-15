@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
     # For now, set up the symbol subscription list
     logger.info("Data service will stream: %s", list(CRYPTO_PERP_ASSETS.keys())[:10])
     
-    asyncio.create_task(ws_client.connect_and_listen())
+    asyncio.create_task(ws_client.connect_and_listen()) # type: ignore
     
     yield
     

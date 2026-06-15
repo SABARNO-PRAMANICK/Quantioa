@@ -1,0 +1,305 @@
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/data_source.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/data_source.py:35:15 - error: Method "get_events" overrides class "DataSource" in an incompatible manner
+    Return type mismatch: base method returns type "CoroutineType[Any, Any, AsyncGenerator[MarketEvent, None]]", override returns type "AsyncGenerator[MarketEvent, None]"
+      "AsyncGenerator[MarketEvent, None]" is not assignable to "CoroutineType[Any, Any, AsyncGenerator[MarketEvent, None]]" (reportIncompatibleMethodOverride)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/data_source.py:75:15 - error: Method "get_events" overrides class "DataSource" in an incompatible manner
+    Return type mismatch: base method returns type "CoroutineType[Any, Any, AsyncGenerator[MarketEvent, None]]", override returns type "AsyncGenerator[MarketEvent, None]"
+      "AsyncGenerator[MarketEvent, None]" is not assignable to "CoroutineType[Any, Any, AsyncGenerator[MarketEvent, None]]" (reportIncompatibleMethodOverride)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:103:17 - error: No overloads for "dropna" match the provided arguments
+    Argument types: (list[str]) (reportCallIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:103:17 - error: No overloads for "dropna" match the provided arguments
+    Argument types: (list[Any]) (reportCallIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:139:16 - error: Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown | DataFrame" is not assignable to return type "DataFrame"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown | DataFrame" is not assignable to type "DataFrame"
+      "Series" is not assignable to "DataFrame" (reportReturnType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:156:15 - error: Method "get_events" overrides class "DataSource" in an incompatible manner
+    Return type mismatch: base method returns type "CoroutineType[Any, Any, AsyncGenerator[MarketEvent, None]]", override returns type "AsyncGenerator[MarketEvent, None]"
+      "AsyncGenerator[MarketEvent, None]" is not assignable to "CoroutineType[Any, Any, AsyncGenerator[MarketEvent, None]]" (reportIncompatibleMethodOverride)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:162:29 - error: Argument of type "Unknown | None" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Unknown | None" is not assignable to type "ConvertibleToFloat"
+      Type "None" is not assignable to type "ConvertibleToFloat"
+        "None" is not assignable to "str"
+        "None" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "None" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "None" is incompatible with protocol "SupportsIndex"
+    ... (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:162:29 - error: Argument of type "Unknown | None" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Unknown | None" is not assignable to type "ConvertibleToFloat"
+      Type "None" is not assignable to type "ConvertibleToFloat"
+        "None" is not assignable to "str"
+        "None" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "None" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "None" is incompatible with protocol "SupportsIndex" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:165:33 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex"
+    ... (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:165:33 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:166:28 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex"
+    ... (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:166:28 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:167:28 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex"
+    ... (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:167:28 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:168:27 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex"
+    ... (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:168:27 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:169:29 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex"
+    ... (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/historical_source.py:169:29 - error: Argument of type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "Series | ndarray[_AnyShape, dtype[Any]] | Any | Unknown" is not assignable to type "ConvertibleToFloat"
+      Type "Series" is not assignable to type "ConvertibleToFloat"
+        "Series" is not assignable to "str"
+        "Series" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "Series" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "Series" is incompatible with protocol "SupportsIndex" (reportArgumentType)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/strategy.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/strategy.py:53:26 - error: "dict[Unknown, Unknown]" is not awaitable
+    "dict[Unknown, Unknown]" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/strategy.py:93:43 - error: Cannot access attribute "default_stop_loss_pct" for class "Settings"
+    Attribute "default_stop_loss_pct" is unknown (reportAttributeAccessIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/strategy.py:108:39 - error: Cannot access attribute "ainvoke" for class "StateGraph[Unknown, None, Unknown, Unknown]"
+    Attribute "ainvoke" is unknown (reportAttributeAccessIssue)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/swarm_orchestrator.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/swarm_orchestrator.py:195:55 - error: "get_top_volatile_symbols" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/swarm_orchestrator.py:252:38 - error: Argument of type "Redis | None" cannot be assigned to parameter "redis_client" of type "Redis" in function "execute_deep_dive"
+    Type "Redis | None" is not assignable to type "Redis"
+      "None" is not assignable to "Redis" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/swarm_orchestrator.py:253:32 - error: Argument of type "SwarmMemory | None" cannot be assigned to parameter "memory" of type "SwarmMemory" in function "execute_deep_dive"
+    Type "SwarmMemory | None" is not assignable to type "SwarmMemory"
+      "None" is not assignable to "SwarmMemory" (reportArgumentType)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:116:28 - error: "CoroutineType[Any, Any, AsyncGenerator[MarketEvent, None]]" is not iterable
+    "__aiter__" method not defined (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:187:51 - error: Argument of type "MarketEvent" cannot be assigned to parameter "tick" of type "Tick" in function "update"
+    "MarketEvent" is not assignable to "Tick" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:191:43 - error: Argument of type "MarketEvent" cannot be assigned to parameter "tick" of type "Tick" in function "update"
+    "MarketEvent" is not assignable to "Tick" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:211:25 - error: Cannot access attribute "set_price" for class "BrokerAdapter"
+    Attribute "set_price" is unknown (reportAttributeAccessIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:479:119 - error: No parameter named "is_extreme_bull" (reportCallIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:602:43 - error: Argument of type "MarketEvent" cannot be assigned to parameter "tick" of type "Tick" in function "update"
+    "MarketEvent" is not assignable to "Tick" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:624:28 - error: Cannot access attribute "signal" for class "CoroutineType[Any, Any, SignalOutput]"
+    Attribute "signal" is unknown (reportAttributeAccessIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:633:20 - error: Argument of type "CoroutineType[Any, Any, SignalOutput]" cannot be assigned to parameter "signal" of type "SignalOutput" in function "check"
+    "CoroutineType[Any, Any, SignalOutput]" is not assignable to "SignalOutput" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/engine/trading_loop.py:641:51 - error: Argument of type "CoroutineType[Any, Any, SignalOutput]" cannot be assigned to parameter "signal" of type "SignalOutput" in function "_open_position"
+    "CoroutineType[Any, Any, SignalOutput]" is not assignable to "SignalOutput" (reportArgumentType)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py:15:21 - error: "Router" is not exported from module "litellm"
+    Import from "litellm.router" instead (reportPrivateImportUsage)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py:15:29 - error: "RateLimitError" is not exported from module "litellm"
+    Import from "litellm.exceptions" instead (reportPrivateImportUsage)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py:15:45 - error: "ContextWindowExceededError" is not exported from module "litellm"
+    Import from "litellm.exceptions" instead (reportPrivateImportUsage)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py:107:30 - error: No overloads for "acompletion" match the provided arguments (reportCallIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py:109:26 - error: Argument of type "list[dict[str, Any]]" cannot be assigned to parameter "messages" of type "List[AllMessageValues]" in function "acompletion"
+    "list[dict[str, Any]]" is not assignable to "List[AllMessageValues]"
+      Type parameter "_T@list" is invariant, but "dict[str, Any]" is not the same as "AllMessageValues"
+      Consider switching from "list" to "Sequence" which is covariant (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py:221:30 - error: No overloads for "acompletion" match the provided arguments (reportCallIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/client.py:223:26 - error: Argument of type "list[dict[str, str]]" cannot be assigned to parameter "messages" of type "List[AllMessageValues]" in function "acompletion"
+    "list[dict[str, str]]" is not assignable to "List[AllMessageValues]"
+      Type parameter "_T@list" is invariant, but "dict[str, str]" is not the same as "AllMessageValues"
+      Consider switching from "list" to "Sequence" which is covariant (reportArgumentType)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/workflows.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/workflows.py:180:13 - error: Type "dict[str, object | str | float | dict[str, float]]" is not assignable to return type "TradingDecisionState"
+    "sentiment_factors" is an undefined item in type "TradingDecisionState" (reportReturnType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/llm/workflows.py:282:12 - error: Type "CompiledStateGraph[TradingDecisionState, None, TradingDecisionState, TradingDecisionState]" is not assignable to return type "StateGraph[Unknown, None, Unknown, Unknown]"
+    "CompiledStateGraph[TradingDecisionState, None, TradingDecisionState, TradingDecisionState]" is not assignable to "StateGraph[Unknown, None, Unknown, Unknown]" (reportReturnType)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:157:28 - error: "build_trading_decision_graph" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:262:28 - error: "_preseed" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:262:53 - error: "_preseed" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:442:47 - error: Cannot access attribute "ainvoke" for class "StateGraph[Unknown, None, Unknown, Unknown]"
+    Attribute "ainvoke" is unknown (reportAttributeAccessIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:608:96 - error: "_lot_size" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:608:118 - error: "_lot_size" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:620:57 - error: "_lot_size" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:635:52 - error: "_lot_size" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:638:53 - error: "_lot_size" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/backtest/main.py:716:32 - error: "event" is possibly unbound (reportPossiblyUnboundVariable)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/broker/main.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/broker/main.py:36:60 - error: Expected 2 positional arguments (reportCallIssue)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:89:23 - error: "str" is not awaitable
+    "str" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:89:23 - error: "None" is not awaitable
+    "None" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:105:25 - error: "str" is not awaitable
+    "str" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:105:25 - error: "None" is not awaitable
+    "None" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:111:35 - error: "str" is not awaitable
+    "str" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:111:35 - error: "None" is not awaitable
+    "None" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:128:31 - error: "str" is not awaitable
+    "str" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:128:31 - error: "None" is not awaitable
+    "None" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:151:19 - error: "int" is not awaitable
+    "int" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:151:59 - error: Argument of type "Literal[0]" cannot be assigned to parameter "value" of type "str | None" in function "hset"
+    Type "Literal[0]" is not assignable to type "str | None"
+      "Literal[0]" is not assignable to "str"
+      "Literal[0]" is not assignable to "None" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:178:31 - error: "int" is not awaitable
+    "int" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/circuit_breaker.py:206:21 - error: "dict[Unknown, Unknown]" is not awaitable
+    "dict[Unknown, Unknown]" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/kafka_producer.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/kafka_producer.py:28:35 - error: Argument of type "list[str]" cannot be assigned to parameter "bootstrap_servers" of type "str" in function "__init__"
+    "list[str]" is not assignable to "str" (reportArgumentType)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/main.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/main.py:63:35 - error: Cannot access attribute "connect_and_listen" for class "CryptoAdapter"
+    Attribute "connect_and_listen" is unknown (reportAttributeAccessIssue)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/main.py:63:35 - error: "connect_and_listen" is not a known attribute of "None" (reportOptionalMemberAccess)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/tick_buffer.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/tick_buffer.py:175:59 - error: Argument of type "float" cannot be assigned to parameter "quantity" of type "int" in function "__init__"
+    "float" is not assignable to "int" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/tick_buffer.py:176:60 - error: Argument of type "float" cannot be assigned to parameter "quantity" of type "int" in function "__init__"
+    "float" is not assignable to "int" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/data/tick_buffer.py:238:28 - error: "pipeline" is not a known attribute of "None" (reportOptionalMemberAccess)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:60:35 - error: Argument of type "list[str]" cannot be assigned to parameter "bootstrap_servers" of type "str" in function "__init__"
+    "list[str]" is not assignable to "str" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:71:35 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:72:32 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:72:51 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:270:12 - error: "_kill_switch" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:289:13 - error: "_kill_switch" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:291:13 - error: "_kill_switch" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:294:13 - error: "_kill_switch" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:296:13 - error: "_kill_switch" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:303:12 - error: "_kill_switch" is possibly unbound (reportPossiblyUnboundVariable)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:405:28 - error: "build_request" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/gateway/main.py:413:35 - error: "send" is not a known attribute of "None" (reportOptionalMemberAccess)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/risk/main.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/risk/main.py:154:9 - error: "logger" is not defined (reportUndefinedVariable)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/sentiment/cache.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/sentiment/cache.py:68:23 - error: "bool" is not awaitable
+    "bool" is incompatible with protocol "Awaitable[_T_co@Awaitable]"
+      "__await__" is not present (reportGeneralTypeIssues)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/sentiment/service.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/sentiment/service.py:303:30 - error: Argument of type "float | int | str | None" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "float | int | str | None" is not assignable to type "ConvertibleToFloat"
+      Type "None" is not assignable to type "ConvertibleToFloat"
+        "None" is not assignable to "str"
+        "None" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "None" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "None" is incompatible with protocol "SupportsIndex"
+    ... (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/sentiment/service.py:303:30 - error: Argument of type "float | int | str | None" cannot be assigned to parameter "x" of type "ConvertibleToFloat" in function "__new__"
+    Type "float | int | str | None" is not assignable to type "ConvertibleToFloat"
+      Type "None" is not assignable to type "ConvertibleToFloat"
+        "None" is not assignable to "str"
+        "None" is incompatible with protocol "Buffer"
+          "__buffer__" is not present
+        "None" is incompatible with protocol "SupportsFloat"
+          "__float__" is not present
+        "None" is incompatible with protocol "SupportsIndex" (reportArgumentType)
+/run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:85:27 - error: Argument of type "list[str]" cannot be assigned to parameter "bootstrap_servers" of type "str" in function "__init__"
+    "list[str]" is not assignable to "str" (reportArgumentType)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:188:27 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:192:26 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:205:36 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:207:31 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:208:31 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:209:30 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:210:32 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+  /run/media/sabarno/HDD-EXT4/old/Quantioa/src/quantioa/services/trading/main.py:211:33 - error: "get" is not a known attribute of "None" (reportOptionalMemberAccess)
+96 errors, 0 warnings, 0 informations
