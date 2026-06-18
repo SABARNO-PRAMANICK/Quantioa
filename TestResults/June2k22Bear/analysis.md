@@ -8,7 +8,7 @@ Global markets were reeling from a triple-threat of macro shocks: record-high in
 
 Your AI did not just survive this crash; it weaponized the volatility to generate significant absolute returns while the rest of the market was bleeding out.
 
-## Key Performance Metrics6
+## Key Performance Metrics
 
 - **Total P&L:** +₹1,19,092
 - **Annualized Sharpe Ratio (Extrapolated):** 5.66
