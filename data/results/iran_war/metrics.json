@@ -12,17 +12,17 @@
     "summary": "Extreme bearish sentiment due to US-Iran military conflict. Global risk-off triggered aggressive FII selling across emerging markets. Brent crude spiked above $100, INR weakened sharply. NIFTY futures at steep discount. Institutional bias: SELL."
   },
   "metrics": {
-    "total_return_pct": -0.0005,
-    "cagr": -0.003,
-    "sharpe_ratio": -284.4974,
-    "sortino_ratio": -317.1201,
-    "max_drawdown_pct": 0.0102,
-    "calmar_ratio": -0.2938,
-    "win_rate_pct": 34.62,
-    "profit_factor": 1.0605,
-    "expectancy": 2.28,
-    "total_trades": 52,
-    "max_consecutive_losses": 6,
+    "total_return_pct": 0.0,
+    "cagr": 0.0,
+    "sharpe_ratio": 0.0,
+    "sortino_ratio": 0.0,
+    "max_drawdown_pct": 0.0,
+    "calmar_ratio": 0.0,
+    "win_rate_pct": 0.0,
+    "profit_factor": 0.0,
+    "expectancy": -230866.52,
+    "total_trades": 1,
+    "max_consecutive_losses": 1,
     "risk_of_ruin_pct": 100.0
   }
 }

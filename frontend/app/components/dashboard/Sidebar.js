@@ -51,8 +51,8 @@ export function Sidebar() {
 
       <div className={styles.sidebarFooter}>
         <div className={styles.brokerInfo}>
-          <div className={styles.brokerLabel}>Connected Broker</div>
-          <div className={styles.brokerName}>Upstox API v3</div>
+          <div className={styles.brokerLabel}>Connected Vault</div>
+          <div className={styles.brokerName}>Hyperliquid L1</div>
         </div>
         <button className={styles.logoutBtn} onClick={() => logout()}>
           <LogOut size={16} />

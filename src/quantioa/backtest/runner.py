@@ -17,7 +17,7 @@ class BacktestRunner:
     """
     Orchestrates the TradingLoop to process historical data asynchronously.
     """
-    def __init__(self, broker_adapter, capital: float = 100_000.0, commission_model: CommissionModel = CommissionModel.INDIA_EQUITY):
+    def __init__(self, broker_adapter, capital: float = 100_000.0, commission_model: CommissionModel = CommissionModel.HYPERLIQUID):
         self.broker = broker_adapter
         self.capital = capital
         self.friction_model = FrictionModel(commission_model)

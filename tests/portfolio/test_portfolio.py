@@ -21,15 +21,14 @@ def test_universe():
         "TEST6": "Energy",
     })
 
-def test_allocator_stock_limit(test_universe, monkeypatch):
+def test_allocator_stock_limit(test_universe):
     """Test standard Max per stock limit (20%) calculation."""
-    from quantioa.portfolio import allocator
-    monkeypatch.setattr(allocator.settings, "max_positions", 6)
-    monkeypatch.setattr(allocator.settings, "max_per_stock_pct", 0.20)
-    monkeypatch.setattr(allocator.settings, "max_per_sector_pct", 0.35)
-    monkeypatch.setattr(allocator.settings, "min_cash_reserve_pct", 0.15)
-    
     agent = AssetAllocator(test_universe)
+    agent.max_positions = 6
+    agent.max_per_stock_pct = 0.20
+    agent.max_per_sector_pct = 0.35
+    agent.min_cash_reserve_pct = 0.15
+    
     total_eq = 100000.0
     current_pos = {"TEST1": 15000.0} # 15% in TEST1
 
@@ -38,15 +37,14 @@ def test_allocator_stock_limit(test_universe, monkeypatch):
     assert out == 5000.0
 
 
-def test_allocator_sector_limit(test_universe, monkeypatch):
+def test_allocator_sector_limit(test_universe):
     """Test max sector limit (35%)."""
-    from quantioa.portfolio import allocator
-    monkeypatch.setattr(allocator.settings, "max_positions", 6)
-    monkeypatch.setattr(allocator.settings, "max_per_stock_pct", 0.20)
-    monkeypatch.setattr(allocator.settings, "max_per_sector_pct", 0.35)
-    monkeypatch.setattr(allocator.settings, "min_cash_reserve_pct", 0.15)
-    
     agent = AssetAllocator(test_universe)
+    agent.max_positions = 6
+    agent.max_per_stock_pct = 0.20
+    agent.max_per_sector_pct = 0.35
+    agent.min_cash_reserve_pct = 0.15
+    
     total_eq = 100000.0
     # IT sector has 20000 (TEST1) + 10000 (TEST2) = 30000 (30%)
     current_pos = {"TEST1": 20000.0, "TEST2": 10000.0}
@@ -86,15 +84,15 @@ def test_correlation_guard():
     assert guard.is_trade_allowed("C", ["A"])
 
 
-def test_portfolio_manager_facade(test_universe, monkeypatch):
+def test_portfolio_manager_facade(test_universe):
     """Integration style test for Portfolio Manager facade."""
-    from quantioa.portfolio import manager
-    monkeypatch.setattr(manager.settings, "max_positions", 6)
-    monkeypatch.setattr(manager.settings, "max_per_stock_pct", 0.20)
-    monkeypatch.setattr(manager.settings, "max_per_sector_pct", 0.35)
-    monkeypatch.setattr(manager.settings, "correlation_threshold", 0.7)
-    
     pm = PortfolioManager(universe=test_universe)
+    pm.allocator.max_positions = 6
+    pm.allocator.max_per_stock_pct = 0.20
+    pm.allocator.max_per_sector_pct = 0.35
+    pm.rebalancer.max_per_stock_pct = 0.20
+    pm.rebalancer.max_per_sector_pct = 0.35
+    pm.correlation_guard.threshold = 0.7
     
     # Not in universe
     assert not pm.is_trade_allowed("XYZ", [])

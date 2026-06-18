@@ -325,7 +325,7 @@ async def run_scenario(
             "start_date": scenario.get("start_date") or "2000-01-01",
             "end_date": scenario.get("end_date") or "2100-01-01",
             "initial_capital": capital,
-            "commission_model": "india_equity",
+            "commission_model": "hyperliquid",
             "slippage_model": "realistic",
         },
     }

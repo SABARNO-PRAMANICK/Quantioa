@@ -12,17 +12,17 @@
     "summary": "Bullish momentum driven by AI/tech rally and strong Q2 earnings. FII flows turning positive after months of selling. RBI on hold. NIFTY approaching all-time highs with broad sectoral participation. Institutional bias: BUY on dips."
   },
   "metrics": {
-    "total_return_pct": -2.0848,
-    "cagr": -6.0498,
-    "sharpe_ratio": -3.8717,
-    "sortino_ratio": -2.2318,
-    "max_drawdown_pct": 2.6528,
-    "calmar_ratio": -2.2805,
-    "win_rate_pct": 28.57,
-    "profit_factor": 0.3528,
-    "expectancy": -29782.91,
-    "total_trades": 7,
-    "max_consecutive_losses": 4,
+    "total_return_pct": 14.8162,
+    "cagr": 41.1406,
+    "sharpe_ratio": 2.2965,
+    "sortino_ratio": 11.2623,
+    "max_drawdown_pct": 2.2362,
+    "calmar_ratio": 18.3975,
+    "win_rate_pct": 44.44,
+    "profit_factor": 3.5723,
+    "expectancy": 54874.94,
+    "total_trades": 27,
+    "max_consecutive_losses": 5,
     "risk_of_ruin_pct": 100.0
   }
 }

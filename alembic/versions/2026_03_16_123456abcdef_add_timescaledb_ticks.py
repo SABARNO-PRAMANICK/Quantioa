@@ -20,7 +20,14 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # We must ensure timescaledb extension exists since it's required for hypertable
-    op.execute("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
+    import logging
+    logger = logging.getLogger("alembic")
+    has_timescaledb = False
+    try:
+        op.execute("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
+        has_timescaledb = True
+    except Exception as e:
+        logger.warning("TimescaleDB extension not available or failed to load. Falling back to standard table: %s", e)
 
     # 1. Create the standard PostgreSQL table
     op.create_table(
@@ -39,9 +46,14 @@ def upgrade() -> None:
     )
 
     # 2. Convert standard table to TimescaleDB hypertable partitioned on 'time'
-    op.execute(
-        "SELECT create_hypertable('market_ticks', 'time', if_not_exists => TRUE);"
-    )
+    if has_timescaledb:
+        try:
+            op.execute(
+                "SELECT create_hypertable('market_ticks', 'time', if_not_exists => TRUE);"
+            )
+        except Exception as e:
+            logger.warning("Failed to convert market_ticks to hypertable: %s", e)
+            has_timescaledb = False
 
     # 3. Create index for faster querying
     op.execute(
@@ -49,28 +61,32 @@ def upgrade() -> None:
     )
 
     # 4. Create Materialized View for Candlesticks
-    op.execute("""
-        CREATE MATERIALIZED VIEW IF NOT EXISTS candles_1m
-        WITH (timescaledb.continuous) AS
-        SELECT
-            time_bucket('1 minute', time) AS bucket,
-            symbol,
-            first(open, time) AS open,
-            max(high) AS high,
-            min(low) AS low,
-            last(close, time) AS close,
-            sum(volume) AS volume
-        FROM market_ticks
-        GROUP BY bucket, symbol;
-    """)
+    if has_timescaledb:
+        try:
+            op.execute("""
+                CREATE MATERIALIZED VIEW IF NOT EXISTS candles_1m
+                WITH (timescaledb.continuous) AS
+                SELECT
+                    time_bucket('1 minute', time) AS bucket,
+                    symbol,
+                    first(open, time) AS open,
+                    max(high) AS high,
+                    min(low) AS low,
+                    last(close, time) AS close,
+                    sum(volume) AS volume
+                FROM market_ticks
+                GROUP BY bucket, symbol;
+            """)
 
-    # 5. Add refresh policy for continuous aggregate (every minute)
-    op.execute("""
-        SELECT add_continuous_aggregate_policy('candles_1m',
-            start_offset => INTERVAL '3 minutes',
-            end_offset => INTERVAL '1 minute',
-            schedule_interval => INTERVAL '1 minute');
-    """)
+            # 5. Add refresh policy for continuous aggregate (every minute)
+            op.execute("""
+                SELECT add_continuous_aggregate_policy('candles_1m',
+                    start_offset => INTERVAL '3 minutes',
+                    end_offset => INTERVAL '1 minute',
+                    schedule_interval => INTERVAL '1 minute');
+            """)
+        except Exception as e:
+            logger.warning("Failed to create TimescaleDB continuous aggregates/policies: %s", e)
 
 
 def downgrade() -> None:

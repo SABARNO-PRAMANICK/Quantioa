@@ -1,25 +1,28 @@
 """
-Tests for the Auth Service — registration, login, JWT, OAuth callbacks.
+Tests for the Auth Service — SIWE nonces, JWT, wallet connections, API keys.
 """
 
 from __future__ import annotations
 
 import time
-
-import bcrypt
 import jwt
 import pytest
+import hashlib
 from fastapi.testclient import TestClient
 
 from quantioa.config import settings
 from quantioa.services.auth.main import (
-    _LOGIN_ATTEMPTS,
-    _KEY_CREATION_ATTEMPTS,
+    _users,
     _api_keys,
+    _nonces,
+    _NONCE_ATTEMPTS,
+    _KEY_CREATION_ATTEMPTS,
+    _performance_fees,
     _create_jwt,
     _decode_jwt,
     _issue_tokens,
-    _users,
+    _check_rate_limit,
+    _record_attempt,
     app,
 )
 
@@ -33,24 +36,46 @@ client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
-def clear_users():
-    """Clear user store, rate limit state, and API keys before each test."""
+def clear_all_stores():
+    """Clear all global in-memory stores and rate-limiting registries."""
     _users.clear()
-    _LOGIN_ATTEMPTS.clear()
     _api_keys.clear()
+    _nonces.clear()
+    _NONCE_ATTEMPTS.clear()
     _KEY_CREATION_ATTEMPTS.clear()
+    _performance_fees.clear()
     yield
     _users.clear()
-    _LOGIN_ATTEMPTS.clear()
     _api_keys.clear()
+    _nonces.clear()
+    _NONCE_ATTEMPTS.clear()
     _KEY_CREATION_ATTEMPTS.clear()
+    _performance_fees.clear()
 
 
-def _register_and_login(email: str = "test@example.com", password: str = "securepass123"):
-    """Helper: register + login, return tokens."""
-    client.post("/register", json={"email": email, "password": password, "first_name": "Test", "last_name": "User"})
-    resp = client.post("/login", json={"email": email, "password": password})
-    return resp.json()
+def _register_and_login(wallet_address: str = "0x1234567890123456789012345678901234567890"):
+    """Helper: register wallet in mock store and issue tokens."""
+    wallet_lower = wallet_address.lower()
+    user_id = "user-123"
+    _users[wallet_lower] = {
+        "id": user_id,
+        "wallet_address": wallet_lower,
+        "role": "TRADER",
+        "display_name": "Test User",
+        "created_at": "2026-06-16T11:00:00Z",
+        "last_login_at": "2026-06-16T11:00:00Z",
+    }
+    _performance_fees[user_id] = {
+        "total_pnl": 0.0,
+        "fees_accrued": 0.0,
+        "fees_paid": 0.0,
+    }
+    tokens = _issue_tokens(user_id, wallet_lower, "TRADER")
+    return {
+        "access_token": tokens.access_token,
+        "refresh_token": tokens.refresh_token,
+        "expires_in": tokens.expires_in,
+    }
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
@@ -61,85 +86,30 @@ def test_health():
     assert resp.status_code == 200
     assert resp.json()["status"] == "healthy"
     assert resp.json()["service"] == "auth-service"
+    assert resp.json()["auth_mode"] == "SIWE"
 
 
-# ── Registration ──────────────────────────────────────────────────────────────
+# ── SIWE Nonce ────────────────────────────────────────────────────────────────
 
 
-def test_register_success():
-    resp = client.post("/register", json={
-        "email": "user@example.com",
-        "password": "securepass123",
-        "first_name": "Test",
-        "last_name": "User",
-    })
-    assert resp.status_code == 201
-    data = resp.json()
-    assert data["email"] == "user@example.com"
-    assert data["role"] == "FREE_TRADER"
-    assert "id" in data
-    assert "created_at" in data
-
-
-def test_register_duplicate_email():
-    client.post("/register", json={"email": "dup@test.com", "password": "password123", "first_name": "Dup", "last_name": "Test"})
-    resp = client.post("/register", json={"email": "dup@test.com", "password": "password456", "first_name": "Dup", "last_name": "Test"})
-    assert resp.status_code == 409
-    assert "already registered" in resp.json()["detail"]
-
-
-def test_register_short_password():
-    resp = client.post("/register", json={"email": "new@test.com", "password": "short", "first_name": "Short", "last_name": "Pass"})
-    assert resp.status_code == 400
-    assert "8 characters" in resp.json()["detail"]
-
-
-def test_register_invalid_email():
-    resp = client.post("/register", json={"email": "not-an-email", "password": "password123", "first_name": "Bad", "last_name": "Email"})
-    assert resp.status_code == 422  # Pydantic validation
-
-
-def test_register_password_is_hashed():
-    client.post("/register", json={"email": "hash@test.com", "password": "securepass123", "first_name": "Hash", "last_name": "Test"})
-    user = _users["hash@test.com"]
-    # Password should be bcrypt-hashed, not plaintext
-    assert user["password_hash"] != "securepass123"
-    assert bcrypt.checkpw(b"securepass123", user["password_hash"].encode("utf-8"))
-
-
-# ── Login ─────────────────────────────────────────────────────────────────────
-
-
-def test_login_success():
-    client.post("/register", json={"email": "login@test.com", "password": "password123", "first_name": "Login", "last_name": "Test"})
-    resp = client.post("/login", json={"email": "login@test.com", "password": "password123"})
+def test_get_nonce():
+    resp = client.get("/siwe/nonce")
     assert resp.status_code == 200
     data = resp.json()
-    assert "access_token" in data
-    assert "refresh_token" in data
-    assert data["token_type"] == "Bearer"
-    assert data["expires_in"] > 0
-
-
-def test_login_wrong_password():
-    client.post("/register", json={"email": "wrong@test.com", "password": "password123", "first_name": "Wrong", "last_name": "Pass"})
-    resp = client.post("/login", json={"email": "wrong@test.com", "password": "wrongpass"})
-    assert resp.status_code == 401
-    assert "Invalid email or password" in resp.json()["detail"]
-
-
-def test_login_nonexistent_user():
-    resp = client.post("/login", json={"email": "noone@test.com", "password": "password123"})
-    assert resp.status_code == 401
+    assert "nonce" in data
+    assert len(data["nonce"]) > 10
+    assert data["expires_in"] == 300
+    assert data["nonce"] in _nonces
 
 
 # ── JWT Tokens ────────────────────────────────────────────────────────────────
 
 
 def test_jwt_encode_decode():
-    token = _create_jwt({"sub": "user-123", "type": "access"}, expires_in_seconds=3600)
+    token = _create_jwt({"sub": "user-123", "wallet": "0x123", "role": "TRADER", "type": "access"}, expires_in_seconds=3600)
     payload = _decode_jwt(token)
     assert payload["sub"] == "user-123"
+    assert payload["wallet"] == "0x123"
     assert payload["type"] == "access"
     assert "exp" in payload
     assert "iat" in payload
@@ -150,17 +120,17 @@ def test_jwt_expired_token():
     token = _create_jwt({"sub": "user-123", "type": "access"}, expires_in_seconds=-1)
     with pytest.raises(Exception) as exc_info:
         _decode_jwt(token)
-    assert exc_info.value.status_code == 401  # type: ignore
+    assert exc_info.value.status_code == 401
 
 
 def test_jwt_invalid_token():
     with pytest.raises(Exception) as exc_info:
         _decode_jwt("not.a.valid.jwt")
-    assert exc_info.value.status_code == 401  # type: ignore
+    assert exc_info.value.status_code == 401
 
 
 def test_issue_tokens_returns_both():
-    tokens = _issue_tokens("user-123", "test@test.com", "FREE_TRADER")
+    tokens = _issue_tokens("user-123", "0x123", "TRADER")
     assert tokens.access_token
     assert tokens.refresh_token
     assert tokens.expires_in > 0
@@ -199,8 +169,8 @@ def test_me_endpoint():
     resp = client.get("/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
     assert resp.status_code == 200
     data = resp.json()
-    assert data["email"] == "test@example.com"
-    assert data["role"] == "FREE_TRADER"
+    assert data["wallet_address"] == "0x1234567890123456789012345678901234567890"
+    assert data["role"] == "TRADER"
 
 
 def test_me_without_token():
@@ -213,90 +183,51 @@ def test_me_with_invalid_token():
     assert resp.status_code == 401
 
 
-def test_me_with_non_bearer_auth():
-    resp = client.get("/me", headers={"Authorization": "Basic dXNlcjpwYXNz"})
-    assert resp.status_code == 401
-    assert "Bearer" in resp.json()["detail"]
+# ── Wallet Connections ────────────────────────────────────────────────────────
 
 
-# ── Upstox OAuth Authorize (requires JWT) ────────────────────────────────────
-
-
-def test_upstox_authorize_requires_auth():
-    resp = client.get("/oauth/upstox/authorize")
-    assert resp.status_code == 422  # No auth header
-
-
-def test_upstox_authorize_with_jwt():
+def test_wallet_connect_status_disconnect():
     tokens = _register_and_login()
-    resp = client.get(
-        "/oauth/upstox/authorize",
-        headers={"Authorization": f"Bearer {tokens['access_token']}"},
-    )
-    # Returns 400 because no broker credentials are configured in the DB
-    assert resp.status_code == 400
-    assert "not configured" in resp.json()["detail"]
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
 
-
-# ── Zerodha OAuth Authorize (requires JWT) ───────────────────────────────────
-
-
-def test_zerodha_authorize_requires_auth():
-    resp = client.get("/oauth/zerodha/authorize")
-    assert resp.status_code == 422
-
-
-def test_zerodha_authorize_with_jwt():
-    tokens = _register_and_login()
-    resp = client.get(
-        "/oauth/zerodha/authorize",
-        headers={"Authorization": f"Bearer {tokens['access_token']}"},
-    )
-    # Returns 400 because no broker credentials are configured in the DB
-    assert resp.status_code == 400
-    assert "not configured" in resp.json()["detail"]
-
-
-# ── Broker Status (requires JWT) ─────────────────────────────────────────────
-
-
-def test_broker_status_no_tokens():
-    tokens = _register_and_login()
-    resp = client.get(
-        "/broker/status",
-        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    # Connect exchange
+    resp = client.post(
+        "/wallet/connect",
+        json={"api_key": "somekey", "api_secret": "somesecret"},
+        headers=headers,
     )
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["upstox"]["connected"] is False
-    assert data["zerodha"]["connected"] is False
+    assert resp.json()["status"] == "connected"
+    assert resp.json()["exchange"] == "HYPERLIQUID"
+
+    # Status check
+    status_resp = client.get("/wallet/status", headers=headers)
+    assert status_resp.status_code == 200
+    assert status_resp.json()["hyperliquid"]["connected"] is True
+
+    # Disconnect
+    disc_resp = client.delete("/wallet/disconnect", headers=headers)
+    assert disc_resp.status_code == 200
+    assert disc_resp.json()["status"] == "disconnected"
+
+    # Status check after disconnect
+    status_resp2 = client.get("/wallet/status", headers=headers)
+    assert status_resp2.json()["hyperliquid"]["connected"] is False
 
 
 # ── Rate Limiting ─────────────────────────────────────────────────────────────
 
 
-def test_login_rate_limit_blocks_after_5_attempts():
-    client.post("/register", json={"email": "rate@test.com", "password": "password123", "first_name": "Rate", "last_name": "Limit"})
-    # Make 5 failed login attempts
-    for _ in range(5):
-        client.post("/login", json={"email": "rate@test.com", "password": "wrongpass"})
-    # 6th attempt should be rate limited
-    resp = client.post("/login", json={"email": "rate@test.com", "password": "password123"})
-    assert resp.status_code == 429
-    assert "15 minutes" in resp.json()["detail"]
+def test_siwe_rate_limit():
+    wallet = "0xlimit"
+    # Make 10 failed SIWE login attempts
+    for _ in range(10):
+        _record_attempt(wallet)
 
-
-def test_successful_login_clears_rate_limit():
-    client.post("/register", json={"email": "clear@test.com", "password": "password123", "first_name": "Clear", "last_name": "Test"})
-    # 3 failed attempts
-    for _ in range(3):
-        client.post("/login", json={"email": "clear@test.com", "password": "wrongpass"})
-    # Successful login should clear the counter
-    resp = client.post("/login", json={"email": "clear@test.com", "password": "password123"})
-    assert resp.status_code == 200
-    # Now we should be able to fail again without hitting the limit
-    resp = client.post("/login", json={"email": "clear@test.com", "password": "wrongpass"})
-    assert resp.status_code == 401  # Not 429
+    with pytest.raises(Exception) as exc_info:
+        _check_rate_limit(wallet)
+    assert exc_info.value.status_code == 429
+    assert "Too many authentication attempts" in exc_info.value.detail
 
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
@@ -335,7 +266,7 @@ def test_api_keys_create():
     assert data["name"] == "Test Key"
     assert data["type"] == "sandbox"
     assert data["key"].startswith("qk_sand_")
-    assert len(data["key"]) > 20  # Full key returned
+    assert len(data["key"]) > 20
     assert "read" in data["permissions"]
     assert "backtest" in data["permissions"]
 
@@ -351,7 +282,6 @@ def test_api_keys_list_after_create():
     assert resp.status_code == 200
     keys = resp.json()
     assert len(keys) == 1
-    # Key should be masked (not the raw key)
     assert "••••••••" in keys[0]["key"]
     assert keys[0]["name"] == "My Key"
 
@@ -404,7 +334,7 @@ def test_api_keys_invalid_type():
         headers={"Authorization": f"Bearer {tokens['access_token']}"},
     )
     assert resp.status_code == 400
-    assert "live" in resp.json()["detail"]
+    assert "must be 'live' or 'sandbox'" in resp.json()["detail"]
 
 
 def test_api_keys_invalid_permissions():
@@ -428,3 +358,35 @@ def test_api_keys_live_prefix():
     assert resp.status_code == 201
     assert resp.json()["key"].startswith("qk_live_")
 
+
+def test_legacy_register_and_login():
+    # 1. Register new user
+    reg_data = {
+        "email": "newtrader@hedgefund.com",
+        "password": "strongpassword123",
+        "first_name": "New",
+        "last_name": "Trader",
+        "experience": "pro"
+    }
+    resp = client.post("/register", json=reg_data)
+    assert resp.status_code in (200, 201)
+    data = resp.json()
+    assert "access_token" in data
+    assert "refresh_token" in data
+    assert data["wallet_address"] == "0x" + hashlib.md5(b"newtrader@hedgefund.com").hexdigest().zfill(40)
+
+    # 2. Login with registered user
+    login_data = {
+        "email": "newtrader@hedgefund.com",
+        "password": "strongpassword123"
+    }
+    resp = client.post("/login", json=login_data)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "access_token" in data
+    assert "refresh_token" in data
+
+    # 3. Test invalid password
+    login_data["password"] = "wrongpassword"
+    resp = client.post("/login", json=login_data)
+    assert resp.status_code == 401

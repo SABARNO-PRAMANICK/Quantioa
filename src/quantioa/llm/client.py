@@ -112,6 +112,7 @@ async def chat_with_reasoning(
                 seed=4299,
                 max_tokens=max_tokens,
                 extra_body=extra_body if extra_body else None,
+                timeout=12.0,
             )
 
         msg = response.choices[0].message
@@ -226,6 +227,7 @@ async def swarm_inference(
                 seed=4299,
                 max_tokens=max_tokens,
                 response_format={"type": "json_object"} if "json" in system_prompt.lower() else None,
+                timeout=12.0,
             )
             
         content = response.choices[0].message.content or ""

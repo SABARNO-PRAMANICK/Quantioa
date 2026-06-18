@@ -10,38 +10,38 @@ import { getToken } from "../../lib/auth";
 
 // ── Scenario definitions ────────────────────────────────────────────────────────
 const SCENARIOS = {
-  iran_war: {
-    label: "US-Iran War (Mar 2026)",
-    start: "2026-03-02",
-    end: "2026-04-15"
+  ftx_collapse: {
+    label: "FTX Collapse & Cascade (Nov 2022)",
+    start: "2022-11-02",
+    end: "2022-11-11"
   },
-  bull_scenario_1: {
-    label: "Extreme Bull 1 (Aug-Sep 2025)",
-    start: "2025-08-01",
-    end: "2025-09-15"
-  },
-  bull_scenario_2: {
-    label: "Extreme Bull 2 (Nov '23-Jan '24)",
-    start: "2023-11-01",
+  etf_approval: {
+    label: "BTC ETF Approval Bull (Oct '23-Jan '24)",
+    start: "2023-10-01",
     end: "2024-01-15"
   },
-  election_2024: {
-    label: "2024 Election Rally (Nov-Dec)",
-    start: "2024-11-01",
-    end: "2024-12-30"
+  volatility_desert: {
+    label: "Volatility Desert (Summer Chop '23)",
+    start: "2023-06-13",
+    end: "2023-08-15"
   },
-  bear_2022: {
-    label: "2022 Rate Hike Bear (Jun 1-15)",
-    start: "2022-06-01",
-    end: "2022-06-15"
+  yen_flash_crash: {
+    label: "Yen Carry Unwind Flash Crash (Aug 2024)",
+    start: "2024-07-24",
+    end: "2024-08-10"
+  },
+  meme_mania: {
+    label: "Alt-Season Meme Mania (Mar 2024)",
+    start: "2024-03-01",
+    end: "2024-03-31"
   }
 };
 
 // ── Equity Y-axis formatter ──────────────────────────────────────────────────
 function fmtEquity(v) {
-  if (v >= 10_000_000) return `₹${(v / 10_000_000).toFixed(2)}Cr`;
-  if (v >= 100_000)    return `₹${(v / 100_000).toFixed(1)}L`;
-  return `₹${(v / 1_000).toFixed(0)}k`;
+  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(2)}M`;
+  if (v >= 1_000) return `$${(v / 1_000).toFixed(1)}k`;
+  return `$${v.toFixed(0)}`;
 }
 
 // ── Custom Tooltip ───────────────────────────────────────────────────────────
@@ -65,13 +65,13 @@ export default function LiveDemoPage() {
     return: 0, maxDD: 0, trades: 0, wins: 0, winRate: 0,
     totalPnl: 0, instrument: "—", posSize: "—",
   });
-  const [capitalInput, setCapitalInput] = useState(10_000_000);
-  const [activeCapital, setActiveCapital] = useState(10_000_000);
-  const [timeframe, setTimeframe]     = useState("3m");
-  const [scenarioId, setScenarioId]   = useState("iran_war");
+  const [capitalInput, setCapitalInput] = useState(100_000);
+  const [activeCapital, setActiveCapital] = useState(100_000);
+  const [timeframe, setTimeframe]     = useState("1m");
+  const [scenarioId, setScenarioId]   = useState("ftx_collapse");
   const [finalStats, setFinalStats]   = useState(null);
 
-  const currentPeakRef = useRef(10_000_000);
+  const currentPeakRef = useRef(100_000);
   const eventSourceRef = useRef(null);
   const logsEndRef     = useRef(null);
   const tradesEndRef   = useRef(null);
@@ -101,7 +101,8 @@ export default function LiveDemoPage() {
     const endDate = activeScenario.end;
 
     const token = getToken();
-    const url = `http://localhost:8000/api/v1/backtest/stream?token=${token}&timeframe=${timeframe}&capital=${capitalInput}&start_date=${startDate}&end_date=${endDate}`;
+    const symbol = "BTC/USDT";
+    const url = `http://localhost:8000/api/v1/backtest/stream?token=${token}&timeframe=${timeframe}&capital=${capitalInput}&start_date=${startDate}&end_date=${endDate}&scenario=${scenarioId}&symbol=${encodeURIComponent(symbol)}`;
 
     const es = new EventSource(url);
     eventSourceRef.current = es;
@@ -132,7 +133,7 @@ export default function LiveDemoPage() {
       currentPeakRef.current = parsed.capital;
       setAiLogs(prev => [...prev, {
         time: new Date().toLocaleTimeString(), level: "info",
-        msg: `Loaded configuration for ${parsed.symbol} | Capital ${Number(parsed.capital).toLocaleString('en-IN')} | AI: ${parsed.ai_enabled ? "LangGraph Active" : "Technical Only"}`,
+        msg: `Loaded configuration for ${parsed.symbol} | Capital $${Number(parsed.capital).toLocaleString('en-US')} | AI: ${parsed.ai_enabled ? "LangGraph Active" : "Technical Only"}`,
       }]);
     });
 
@@ -228,12 +229,12 @@ export default function LiveDemoPage() {
         <div>
           <h1 className={styles.title}>AI Portfolio Manager — Live Backtest</h1>
           <p className={styles.subtitle}>
-            NIFTY50 Futures · NSE_FO · LangGraph Multi-Agent · SSE Streaming · Kelly Criterion Sizing
+            Crypto Perpetuals · Hyperliquid · LangGraph Multi-Agent · SSE Streaming · Z-Score Boundary
           </p>
         </div>
         <div className={styles.controls}>
           <div className={styles.inputGroup}>
-            <label className={styles.inputLabel}>Capital (₹)</label>
+            <label className={styles.inputLabel}>Capital ($)</label>
             <input
               type="number" className={styles.inputField}
               value={capitalInput}
@@ -276,15 +277,15 @@ export default function LiveDemoPage() {
             {metrics.return >= 0 ? "+" : ""}{metrics.return.toFixed(3)}%
           </div>
           <div className={styles.cardSub}>
-            {metrics.totalPnl >= 0 ? "+" : ""}₹{Math.abs(metrics.totalPnl).toLocaleString("en-IN", { maximumFractionDigits: 0 })} P&amp;L
+            {metrics.totalPnl >= 0 ? "+" : ""}${Math.abs(metrics.totalPnl).toLocaleString("en-US", { maximumFractionDigits: 0 })} P&amp;L
           </div>
         </div>
         <div className={styles.card}>
           <div className={styles.cardHeader}>Live Capital</div>
           <div className={styles.cardValue}>
-            ₹{liveEquity.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+            ${liveEquity.toLocaleString("en-US", { maximumFractionDigits: 0 })}
           </div>
-          <div className={styles.cardSub}>Started ₹{Number(activeCapital).toLocaleString("en-IN")}</div>
+          <div className={styles.cardSub}>Started ${Number(activeCapital).toLocaleString("en-US")}</div>
         </div>
         <div className={styles.card}>
           <div className={styles.cardHeader}>Max Drawdown</div>
@@ -310,7 +311,7 @@ export default function LiveDemoPage() {
           <div className={styles.panelHeader}>
             <span>Real-Time Equity Curve</span>
             <span className={styles.panelMeta}>
-              NIFTY50 FUT · {dateStart} → {dateEnd}
+              BTC/USDC PERP · {dateStart} → {dateEnd}
             </span>
           </div>
           <div className={styles.chartWrapper}>
@@ -368,8 +369,8 @@ export default function LiveDemoPage() {
               <div className={styles.scorecardBody}>
                 {[
                   ["Total Return",    `${finalStats.total_return_pct >= 0 ? "+" : ""}${Number(finalStats.total_return_pct).toFixed(3)}%`],
-                  ["Final Equity",    `₹${Number(finalStats.final_equity).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`],
-                  ["Total P&L",       `₹${Number(finalStats.total_pnl).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`],
+                  ["Final Equity",    `$${Number(finalStats.final_equity).toLocaleString("en-US", { maximumFractionDigits: 0 })}`],
+                  ["Total P&L",       `$${Number(finalStats.total_pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`],
                   ["Max Drawdown",    `${Number(finalStats.max_drawdown_pct).toFixed(3)}%`],
                   ["Win Rate",        `${finalStats.total_trades > 0 ? (finalStats.wins / finalStats.total_trades * 100).toFixed(1) : 0}%`],
                   ["Total Trades",    finalStats.total_trades],
@@ -396,10 +397,10 @@ export default function LiveDemoPage() {
                       <div key={i} className={`${styles.tradeRow} ${(t.pnl || 0) >= 0 ? styles.tradeWin : styles.tradeLoss}`}>
                         <span className={styles.tradeAction}>{t.action}</span>
                         <span className={styles.tradeSide}>{t.side}</span>
-                        <span className={styles.tradePrice}>₹{Number(t.price).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
+                        <span className={styles.tradePrice}>${Number(t.price).toLocaleString("en-US", { maximumFractionDigits: 0 })}</span>
                         {t.pnl != null && (
                           <span className={styles.tradePnl}>
-                            {t.pnl >= 0 ? "+" : ""}₹{Math.abs(t.pnl).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                            {t.pnl >= 0 ? "+" : ""}${Math.abs(t.pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}
                           </span>
                         )}
                       </div>

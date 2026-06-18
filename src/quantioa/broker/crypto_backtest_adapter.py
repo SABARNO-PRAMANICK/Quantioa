@@ -81,24 +81,55 @@ class CryptoBacktestAdapter(PaperTradingAdapter):
         self._total_fees_paid += fee
         self._cash -= fee
 
-        # Check if closing an existing position
+        # Check if closing or reducing an existing position
         if symbol in self._positions:
             pos = self._positions[symbol]
             if (side == "SHORT" and pos.side == "LONG") or (side == "LONG" and pos.side == "SHORT"):
-                # Close position
-                pnl = pos.unrealized_pnl(fill_price)
-                self._realized_pnl += pnl
-                self._cash += pos.entry_price * pos.quantity + pnl
-                del self._positions[symbol]
-                logger.debug(
-                    "BACKTEST CLOSE %s %s @ $%.2f | P&L: $%.2f | Fee: $%.2f",
-                    side, symbol, fill_price, pnl, fee
-                )
+                # We are reducing or closing the position
+                if qty >= pos.quantity:
+                    # Full close
+                    pnl = pos.unrealized_pnl(fill_price)
+                    self._realized_pnl += pnl
+                    self._cash += pnl
+                    
+                    remaining_qty = qty - pos.quantity
+                    del self._positions[symbol]
+                    logger.debug(
+                        "BACKTEST CLOSE %s %s @ $%.2f | P&L: $%.2f | Fee: $%.2f",
+                        side, symbol, fill_price, pnl, fee
+                    )
+                    
+                    if remaining_qty > 0:
+                        # Open reverse position
+                        self._positions[symbol] = PaperPosition(
+                            symbol=symbol,
+                            side=side,
+                            quantity=remaining_qty,
+                            entry_price=fill_price,
+                            timestamp=self._current_mock_time,
+                        )
+                        logger.debug("BACKTEST REVERSE OPEN %s %s x%d @ $%.2f", side, symbol, remaining_qty, fill_price)
+                else:
+                    # Partial close
+                    pnl_fraction = qty / pos.quantity
+                    total_pnl = pos.unrealized_pnl(fill_price)
+                    pnl = total_pnl * pnl_fraction
+                    self._realized_pnl += pnl
+                    self._cash += pnl
+                    pos.quantity -= qty
+                    logger.debug(
+                        "BACKTEST PARTIAL CLOSE %s %s x%d @ $%.2f | P&L: $%.2f | Remaining: x%d | Fee: $%.2f",
+                        side, symbol, qty, fill_price, pnl, pos.quantity, fee
+                    )
             else:
                 # Add to position
                 total_qty = pos.quantity + qty
                 pos.entry_price = (pos.entry_price * pos.quantity + fill_price * qty) / total_qty
                 pos.quantity = total_qty
+                logger.debug(
+                    "BACKTEST ADD %s %s +x%d @ avg $%.2f | Fee: $%.2f",
+                    side, symbol, qty, pos.entry_price, fee
+                )
         else:
             # Open new position
             self._positions[symbol] = PaperPosition(
@@ -108,7 +139,7 @@ class CryptoBacktestAdapter(PaperTradingAdapter):
                 entry_price=fill_price,
                 timestamp=self._current_mock_time,
             )
-            self._cash -= fill_price * qty
+            # DO NOT deduct fill_price * qty from self._cash (perpetual margin model)
             logger.debug("BACKTEST OPEN %s %s x%d @ $%.2f | Fee: $%.2f", side, symbol, qty, fill_price, fee)
 
         paper_order = PaperOrder(
@@ -134,11 +165,13 @@ class CryptoBacktestAdapter(PaperTradingAdapter):
 
     # ─── Backtest Specific Mechanics ────────────────────────────────────────
 
-    def trigger_funding_event(self) -> None:
+    def trigger_funding_event(self) -> dict[str, float]:
         """Deducts or adds funding payments for all open positions.
         
         Call this exactly once every 8 simulated hours.
+        Returns a dictionary of funding payments by symbol.
         """
+        payments = {}
         for symbol, pos in self._positions.items():
             rate = self._funding_rates.get(symbol, 0.0)
             if rate == 0.0:
@@ -148,7 +181,6 @@ class CryptoBacktestAdapter(PaperTradingAdapter):
             notional = pos.quantity * mark_price
             
             # Funding is typically paid by longs to shorts when positive.
-            # funding_payment = notional * funding_rate
             funding_payment = notional * rate
             
             if pos.side == "LONG":
@@ -160,11 +192,13 @@ class CryptoBacktestAdapter(PaperTradingAdapter):
                 
             self._cash += payment
             self._total_funding_paid += payment
+            payments[symbol] = payment
             
             logger.debug(
                 "FUNDING EVENT: %s | Pos: %s | Rate: %.4f%% | Payment: $%.2f",
                 symbol, pos.side, rate * 100, payment
             )
+        return payments
 
     def summary(self) -> str:
         base_summary = super().summary()

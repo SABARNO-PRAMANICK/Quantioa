@@ -12,17 +12,17 @@
     "summary": "Moderately bullish on post-election policy continuity and reform momentum. Markets pricing in stable governance and infrastructure spending. FII flows mixed but DII absorption strong. Institutional bias: cautiously BUY."
   },
   "metrics": {
-    "total_return_pct": 0.0142,
-    "cagr": 0.0606,
-    "sharpe_ratio": -373.2833,
-    "sortino_ratio": -1313.3954,
-    "max_drawdown_pct": 0.0046,
-    "calmar_ratio": 13.2791,
-    "win_rate_pct": 37.14,
-    "profit_factor": 1.9951,
-    "expectancy": 20.27,
-    "total_trades": 70,
-    "max_consecutive_losses": 8,
+    "total_return_pct": -2.0896,
+    "cagr": -8.8488,
+    "sharpe_ratio": -2.6133,
+    "sortino_ratio": -3.3513,
+    "max_drawdown_pct": 3.949,
+    "calmar_ratio": -2.2408,
+    "win_rate_pct": 14.29,
+    "profit_factor": 0.4809,
+    "expectancy": -29851.23,
+    "total_trades": 7,
+    "max_consecutive_losses": 6,
     "risk_of_ruin_pct": 100.0
   }
 }
