@@ -126,11 +126,12 @@ class RiskFramework:
         custom_stop_price: float | None = None,
         custom_target_price: float | None = None,
         natr: float = 0.0,
+        is_extreme_bull: bool = False,
     ) -> None:
         """Register a position with ATR trailing stop."""
         self.positions.register_position(
             symbol, side, entry_price, atr,
-            custom_stop_price, custom_target_price, natr,
+            custom_stop_price, custom_target_price, natr, is_extreme_bull
         )
 
     def check_position(

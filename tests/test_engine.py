@@ -34,7 +34,7 @@ async def test_full_pipeline_no_crash(paper_broker, ticks):
     for tick in ticks:
         result = await loop.process_tick(tick)
         assert "action" in result
-        assert result["action"] in ("HOLD", "HOLD_POSITION", "ENTRY", "EXIT", "STOPPED")
+        assert result["action"] in ("HOLD", "HOLD_POSITION", "ENTRY", "EXIT", "STOPPED", "COOLDOWN")
 
     assert loop.stats.ticks_processed == 100
 

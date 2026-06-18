@@ -81,6 +81,7 @@ class PositionRiskManager:
         custom_stop_price: float | None = None,
         custom_target_price: float | None = None,
         natr: float = 0.0,
+        is_extreme_bull: bool = False,
     ) -> StopLevel:
         """Register a new position and set initial stop with volatility-adaptive logic."""
         min_pct = _MIN_STOP_DISTANCE_PCT

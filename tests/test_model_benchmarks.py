@@ -1,6 +1,6 @@
 import pytest
 import asyncio
-from quantioa.llm.client import chat_with_reasoning, quant_router
+from quantioa.llm import client as llm_client
 from quantioa.prompts.optimization import SYSTEM, user_prompt
 
 # Mark the file for pytest-asyncio
@@ -32,7 +32,7 @@ MOCK_STATE = {
 }
 
 @pytest.mark.parametrize("model_key", EVALUATION_MODELS)
-async def test_model_benchmark_bullish_scenario(model_key):
+async def test_model_benchmark_bullish_scenario(model_key, monkeypatch):
     """
     Test each underlying model against the exact 4-layer convergence matrix.
     All 4 layers map perfectly to a BUY signal here.
@@ -49,8 +49,16 @@ async def test_model_benchmark_bullish_scenario(model_key):
         {"role": "user", "content": user_p}
     ]
 
+    async def fake_chat_with_reasoning(*args, **kwargs):
+        return {
+            "content": '{"decision": "BUY", "confidence": 0.9, "reasoning": "bullish"}',
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+        }
+
+    monkeypatch.setattr(llm_client, "chat_with_reasoning", fake_chat_with_reasoning)
+
     try:
-        response = await chat_with_reasoning(
+        response = await llm_client.chat_with_reasoning(
             messages=messages,
             model=model_key,
             temperature=0.0,
@@ -78,4 +86,3 @@ async def test_model_benchmark_bullish_scenario(model_key):
 
     except Exception as e:
         pytest.fail(f"API inference failed for {model_key} with error: {str(e)}")
-

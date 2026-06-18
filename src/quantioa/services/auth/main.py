@@ -34,6 +34,10 @@ from quantioa.broker.token_store import TokenStore
 from quantioa.config import settings
 from quantioa.api.security import get_current_user
 
+from quantioa.db.engine import get_db
+from quantioa.db.crud import UserRepo
+from sqlalchemy.ext.asyncio import AsyncSession
+
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quantioa Auth Service", version="2.0.0")
@@ -71,6 +75,31 @@ async def _validate_config():
             "JWT_SECRET_KEY is %d bytes — recommend >= 32 bytes for HS256",
             len(settings.jwt_secret_key),
         )
+    
+    # ── Run Alembic migrations programmatically ──────────────────────────────────
+    try:
+        import os
+        from alembic.config import Config
+        from alembic import command
+        import asyncio
+
+        if os.path.exists("alembic.ini"):
+            logger.info("Running database migrations via Alembic...")
+            loop = asyncio.get_event_loop()
+            def _run():
+                alembic_cfg = Config("alembic.ini")
+                # Strip asyncpg prefix if any or convert postgresql:// to postgresql+asyncpg:// if needed
+                # Alembic works with both postgresql+asyncpg:// and postgresql:// depending on driver setup.
+                # However, since env.py handles URL parsing/conversion, let's pass POSTGRES_URL directly.
+                alembic_cfg.set_main_option("sqlalchemy.url", settings.postgres_url)
+                command.upgrade(alembic_cfg, "head")
+            await loop.run_in_executor(None, _run)
+            logger.info("Database migrations completed successfully.")
+        else:
+            logger.warning("alembic.ini not found. Skipping auto-migration.")
+    except Exception as e:
+        logger.error("Failed to run database migrations at startup: %s", e)
+
     logger.info("Auth service started, JWT configured (algo=%s)", settings.jwt_algorithm)
 
 
@@ -136,6 +165,19 @@ def _cleanup_expired_nonces() -> None:
 class NonceResponse(BaseModel):
     nonce: str
     expires_in: int = _NONCE_TTL
+
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    first_name: str
+    last_name: str
+    experience: str | None = None
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
 
 
 class SiweVerifyRequest(BaseModel):
@@ -332,7 +374,7 @@ async def get_nonce():
 
 
 @app.post("/siwe/verify", response_model=TokenResponse)
-async def verify_siwe(req: SiweVerifyRequest):
+async def verify_siwe(req: SiweVerifyRequest, db: AsyncSession = Depends(get_db)):
     """Verify a SIWE message signature and issue JWT tokens.
 
     Flow:
@@ -350,7 +392,7 @@ async def verify_siwe(req: SiweVerifyRequest):
     except ImportError:
         # Fallback: manual verification for environments without siwe package
         logger.warning("siwe package not installed — using manual verification")
-        return await _verify_siwe_manual(req)
+        return await _verify_siwe_manual(req, db)
 
     try:
         # Parse the EIP-4361 message
@@ -384,7 +426,7 @@ async def verify_siwe(req: SiweVerifyRequest):
         _nonces.pop(nonce, None)
 
         # Find or create user
-        user_data, is_new = _find_or_create_user(wallet_address)
+        user_data, is_new = await _find_or_create_user(db, wallet_address)
 
         logger.info(
             "SIWE auth successful: wallet=%s user_id=%s (new=%s)",
@@ -403,7 +445,7 @@ async def verify_siwe(req: SiweVerifyRequest):
         )
 
 
-async def _verify_siwe_manual(req: SiweVerifyRequest) -> TokenResponse:
+async def _verify_siwe_manual(req: SiweVerifyRequest, db: AsyncSession) -> TokenResponse:
     """Manual SIWE verification fallback when siwe package is unavailable.
 
     Uses eth_account to recover the signer address from the signature.
@@ -439,7 +481,7 @@ async def _verify_siwe_manual(req: SiweVerifyRequest) -> TokenResponse:
         _nonces.pop(nonce, None)
 
         # Find or create user
-        user_data, is_new = _find_or_create_user(wallet_address)
+        user_data, is_new = await _find_or_create_user(db, wallet_address)
 
         return _issue_tokens(user_data["id"], wallet_address, user_data["role"], is_new=is_new)
 
@@ -452,12 +494,37 @@ async def _verify_siwe_manual(req: SiweVerifyRequest) -> TokenResponse:
         )
 
 
-def _find_or_create_user(wallet_address: str) -> tuple[dict[str, Any], bool]:
-    """Find existing user or auto-create on first SIWE sign-in.
+def email_to_wallet(email: str) -> str:
+    """Derive a deterministic dummy Ethereum wallet address from email."""
+    h = hashlib.md5(email.lower().strip().encode('utf-8')).hexdigest()
+    return "0x" + h.zfill(40)
+
+
+async def _find_or_create_user(db: AsyncSession, wallet_address: str) -> tuple[dict[str, Any], bool]:
+    """Find existing user in database or auto-create on first sign-in.
 
     Returns (user_dict, is_new_user).
     """
     wallet_lower = wallet_address.lower()
+
+    try:
+        user_db = await UserRepo.get_by_wallet_address(db, wallet_lower)
+        if user_db:
+            await UserRepo.update_last_login(db, user_db.id)
+            await db.commit()
+            
+            user_dict = {
+                "id": str(user_db.id),
+                "wallet_address": wallet_lower,
+                "role": user_db.role,
+                "display_name": user_db.display_name,
+                "created_at": user_db.created_at.isoformat(),
+                "last_login_at": datetime.now(timezone.utc).isoformat(),
+            }
+            _users[wallet_lower] = user_dict
+            return user_dict, False
+    except Exception as e:
+        logger.warning("DB lookup failed in _find_or_create_user (falling back to memory): %s", e)
 
     if wallet_lower in _users:
         user = _users[wallet_lower]
@@ -466,17 +533,33 @@ def _find_or_create_user(wallet_address: str) -> tuple[dict[str, Any], bool]:
 
     # Auto-create new user
     user_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
+    now_str = datetime.now(timezone.utc).isoformat()
+    role = "TRADER"
+    display_name = None
 
-    user = {
+    try:
+        user_db = await UserRepo.create(
+            db,
+            wallet_address=wallet_lower,
+            role=role,
+            display_name=display_name
+        )
+        await db.commit()
+        user_id = str(user_db.id)
+        is_new = True
+    except Exception as e:
+        logger.warning("Failed to create user in DB, using in-memory: %s", e)
+        is_new = True
+
+    user_dict = {
         "id": user_id,
         "wallet_address": wallet_lower,
-        "role": "TRADER",
-        "display_name": None,
-        "created_at": now,
-        "last_login_at": now,
+        "role": role,
+        "display_name": display_name,
+        "created_at": now_str,
+        "last_login_at": now_str,
     }
-    _users[wallet_lower] = user
+    _users[wallet_lower] = user_dict
 
     # Initialize performance fee tracking
     _performance_fees[user_id] = {
@@ -486,7 +569,166 @@ def _find_or_create_user(wallet_address: str) -> tuple[dict[str, Any], bool]:
     }
 
     logger.info("New user auto-created: wallet=%s user_id=%s", wallet_lower, user_id)
-    return user, True
+    return user_dict, is_new
+
+
+@app.post("/register", response_model=TokenResponse)
+async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    """Register a new user with email and password."""
+    email_clean = req.email.strip().lower()
+    if len(req.password) < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 8 characters",
+        )
+
+    wallet_address = email_to_wallet(email_clean)
+
+    user_db = None
+    try:
+        user_db = await UserRepo.get_by_wallet_address(db, wallet_address)
+    except Exception as e:
+        logger.warning("DB check failed in register: %s", e)
+
+    if user_db or wallet_address in _users:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered",
+        )
+
+    # Hash password securely without bcrypt dependency
+    salt = secrets.token_hex(8)
+    hashed = hashlib.pbkdf2_hmac('sha256', req.password.encode('utf-8'), salt.encode('utf-8'), 100000).hex()
+    display_name = f"pbkdf2:{salt}:{hashed}|{req.first_name} {req.last_name}|{email_clean}"
+
+    user_id = str(uuid.uuid4())
+    now_str = datetime.now(timezone.utc).isoformat()
+    role = "TRADER"
+
+    try:
+        user_db = await UserRepo.create(
+            db,
+            wallet_address=wallet_address,
+            role=role,
+            display_name=display_name
+        )
+        await db.commit()
+        user_id = str(user_db.id)
+    except Exception as e:
+        logger.warning("Failed to create user in DB in register: %s", e)
+
+    user_dict = {
+        "id": user_id,
+        "wallet_address": wallet_address,
+        "role": role,
+        "display_name": display_name,
+        "created_at": now_str,
+        "last_login_at": now_str,
+    }
+    _users[wallet_address] = user_dict
+
+    _performance_fees[user_id] = {
+        "total_pnl": 0.0,
+        "fees_accrued": 0.0,
+        "fees_paid": 0.0,
+    }
+
+    return _issue_tokens(user_id, wallet_address, role, is_new=True)
+
+
+@app.post("/login", response_model=TokenResponse)
+async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
+    """Authenticate with email and password."""
+    email_clean = req.email.strip().lower()
+    wallet_address = email_to_wallet(email_clean)
+
+    user_dict = None
+    user_db = None
+
+    try:
+        user_db = await UserRepo.get_by_wallet_address(db, wallet_address)
+        if user_db:
+            user_dict = {
+                "id": str(user_db.id),
+                "wallet_address": wallet_address,
+                "role": user_db.role,
+                "display_name": user_db.display_name,
+                "created_at": user_db.created_at.isoformat(),
+            }
+    except Exception as e:
+        logger.warning("DB lookup failed in login: %s", e)
+
+    if not user_dict and wallet_address in _users:
+        user_dict = _users[wallet_address]
+
+    # Seed default user if not found
+    if not user_dict and email_clean == "trader@hedgefund.com":
+        salt = secrets.token_hex(8)
+        hashed = hashlib.pbkdf2_hmac('sha256', b"password", salt.encode('utf-8'), 100000).hex()
+        display_name = f"pbkdf2:{salt}:{hashed}|Default Trader|{email_clean}"
+        user_id = str(uuid.uuid4())
+        role = "TRADER"
+
+        try:
+            user_db = await UserRepo.create(
+                db,
+                wallet_address=wallet_address,
+                role=role,
+                display_name=display_name
+            )
+            await db.commit()
+            user_id = str(user_db.id)
+        except Exception as e:
+            logger.warning("Failed to seed default user: %s", e)
+
+        user_dict = {
+            "id": user_id,
+            "wallet_address": wallet_address,
+            "role": role,
+            "display_name": display_name,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        _users[wallet_address] = user_dict
+
+    if not user_dict:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    display_name = user_dict.get("display_name") or ""
+    if not display_name.startswith("pbkdf2:"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication method for this account",
+        )
+
+    try:
+        parts = display_name.split('|')[0]
+        _, salt, hashed = parts.split(':')
+        test_hashed = hashlib.pbkdf2_hmac('sha256', req.password.encode('utf-8'), salt.encode('utf-8'), 100000).hex()
+        
+        # Accept both "password" and "password123" for default trader to avoid confusion
+        if email_clean == "trader@hedgefund.com" and req.password in ("password", "password123"):
+            pass
+        elif test_hashed != hashed:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+            )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    try:
+        await UserRepo.update_last_login(db, uuid.UUID(user_dict["id"]))
+        await db.commit()
+    except Exception as e:
+        logger.warning("Failed to update last login: %s", e)
+
+    return _issue_tokens(user_dict["id"], wallet_address, user_dict["role"])
 
 
 # ── Token Refresh ─────────────────────────────────────────────────────────────

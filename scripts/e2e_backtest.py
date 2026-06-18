@@ -79,7 +79,7 @@ async def main():
             "start_date": "2024-01-02",
             "end_date": "2024-01-02",
             "initial_capital": 100000.0,
-            "commission_model": "india_equity",
+            "commission_model": "hyperliquid",
             "slippage_model": "realistic",
         },
     }

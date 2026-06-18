@@ -154,6 +154,6 @@ class TestBuildGraph:
             assert result["final_signal"] in ("BUY", "SELL", "HOLD")
             assert "confidence" in result
 
-            # Verify LLM calls were made (chat_with_reasoning for optimize, chat_continuation for validate)
+            # Verify LLM calls were made (chat_with_reasoning for optimize)
             total_llm_calls = mock_chat.call_count + mock_cont.call_count
-            assert total_llm_calls >= 2
+            assert total_llm_calls >= 1

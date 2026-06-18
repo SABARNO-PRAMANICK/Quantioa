@@ -26,7 +26,7 @@ from quantioa.models.types import DeepDiveTask, TradeProposal
 class TestWorkerParsing:
     def test_valid_buy_json(self):
         raw = json.dumps({
-            "action": "BUY",
+            "action": "LONG",
             "confidence": 0.85,
             "entry_price": 2850.0,
             "stop_loss": 2800.0,
@@ -34,7 +34,7 @@ class TestWorkerParsing:
             "reasoning": "RSI oversold bounce",
         })
         p = _parse_response(raw, "RELIANCE", 0)
-        assert p.action == "BUY"
+        assert p.action == "LONG"
         assert p.confidence == 0.85
         assert p.entry_price == 2850.0
         assert p.stop_loss == 2800.0
@@ -43,7 +43,7 @@ class TestWorkerParsing:
 
     def test_valid_sell_json(self):
         raw = json.dumps({
-            "action": "SELL",
+            "action": "SHORT",
             "confidence": 0.72,
             "entry_price": 1500.0,
             "stop_loss": 1530.0,
@@ -51,7 +51,7 @@ class TestWorkerParsing:
             "reasoning": "Bearish MACD cross",
         })
         p = _parse_response(raw, "TCS", 1)
-        assert p.action == "SELL"
+        assert p.action == "SHORT"
         assert p.worker_id == 1
 
     def test_hold_json(self):
@@ -64,12 +64,12 @@ class TestWorkerParsing:
 
     def test_markdown_fenced_json(self):
         raw = "```json\n" + json.dumps({
-            "action": "BUY", "confidence": 0.65,
+            "action": "LONG", "confidence": 0.65,
             "entry_price": 100.0, "stop_loss": 95.0, "take_profit": 115.0,
             "reasoning": "Test",
         }) + "\n```"
         p = _parse_response(raw, "X", 0)
-        assert p.action == "BUY"
+        assert p.action == "LONG"
 
     def test_garbage_input_returns_hold(self):
         p = _parse_response("this is not json at all", "X", 0)
@@ -77,33 +77,33 @@ class TestWorkerParsing:
         assert p.confidence == 0.0
 
     def test_partial_json_with_preamble(self):
-        raw = 'Here is my analysis:\n{"action": "BUY", "confidence": 0.7, "entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0, "reasoning": "ok"}'
+        raw = 'Here is my analysis:\n{"action": "LONG", "confidence": 0.7, "entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0, "reasoning": "ok"}'
         p = _parse_response(raw, "Y", 0)
-        assert p.action == "BUY"
+        assert p.action == "LONG"
 
     def test_invalid_action_defaults_to_hold(self):
-        raw = json.dumps({"action": "LONG", "confidence": 0.5,
+        raw = json.dumps({"action": "BUY", "confidence": 0.5,
                           "entry_price": 100, "stop_loss": 95, "take_profit": 110,
                           "reasoning": "bad action"})
         p = _parse_response(raw, "Z", 0)
         assert p.action == "HOLD"
 
     def test_zero_prices_demoted_to_hold(self):
-        raw = json.dumps({"action": "BUY", "confidence": 0.8,
+        raw = json.dumps({"action": "LONG", "confidence": 0.8,
                           "entry_price": 0, "stop_loss": 0, "take_profit": 0,
                           "reasoning": "missing prices"})
         p = _parse_response(raw, "A", 0)
         assert p.action == "HOLD"
 
     def test_confidence_clamped(self):
-        raw = json.dumps({"action": "BUY", "confidence": 5.0,
+        raw = json.dumps({"action": "LONG", "confidence": 5.0,
                           "entry_price": 100, "stop_loss": 95, "take_profit": 110,
                           "reasoning": "over-confident"})
         p = _parse_response(raw, "B", 0)
         assert p.confidence == 1.0
 
     def test_negative_confidence_clamped(self):
-        raw = json.dumps({"action": "BUY", "confidence": -0.5,
+        raw = json.dumps({"action": "LONG", "confidence": -0.5,
                           "entry_price": 100, "stop_loss": 95, "take_profit": 110,
                           "reasoning": "negative"})
         p = _parse_response(raw, "C", 0)
@@ -181,7 +181,7 @@ class TestExecuteDeepDive:
         mock_memory.format_for_prompt = MagicMock(return_value="none")
 
         buy_response = json.dumps({
-            "action": "BUY", "confidence": 0.8,
+            "action": "LONG", "confidence": 0.8,
             "entry_price": 2850.0, "stop_loss": 2800.0, "take_profit": 2950.0,
             "reasoning": "Mock test",
         })
@@ -197,7 +197,7 @@ class TestExecuteDeepDive:
             )
 
         assert isinstance(result, TradeProposal)
-        assert result.action == "BUY"
+        assert result.action == "LONG"
         assert result.symbol == "RELIANCE"
 
     @pytest.mark.asyncio

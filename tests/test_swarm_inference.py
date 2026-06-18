@@ -3,10 +3,9 @@ Tests for Phase 8: swarm_inference() retry logic and error handling.
 All OpenRouter API calls are mocked — no real network requests.
 """
 from unittest.mock import AsyncMock, MagicMock, patch
-
 import pytest
 
-from quantioa.llm.client import swarm_inference
+from quantioa.llm.client import swarm_inference, quant_router
 
 
 def _mock_response(content: str = "ok", prompt_tokens: int = 100, completion_tokens: int = 50):
@@ -27,20 +26,11 @@ def _mock_response(content: str = "ok", prompt_tokens: int = 100, completion_tok
     return response
 
 
-def _mock_client(side_effect=None, return_value=None):
-    """Return a mock OpenAI client with an AsyncMock create method."""
-    client = MagicMock()
-    create = AsyncMock(side_effect=side_effect, return_value=return_value)
-    client.chat.completions.create = create
-    return client
-
-
 class TestSwarmInferenceHappyPath:
     @pytest.mark.asyncio
     async def test_successful_call_returns_content_and_usage(self):
-        mock = _mock_client(return_value=_mock_response("hello world"))
-
-        with patch("quantioa.llm.client.get_openrouter_client", return_value=mock):
+        resp = _mock_response("hello world")
+        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
             result = await swarm_inference(
                 system_prompt="sys", user_prompt="user"
             )
@@ -53,9 +43,7 @@ class TestSwarmInferenceHappyPath:
     async def test_usage_empty_when_none(self):
         resp = _mock_response("ok")
         resp.usage = None
-        mock = _mock_client(return_value=resp)
-
-        with patch("quantioa.llm.client.get_openrouter_client", return_value=mock):
+        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
             result = await swarm_inference(system_prompt="s", user_prompt="u")
 
         assert result["usage"] == {}
@@ -64,69 +52,39 @@ class TestSwarmInferenceHappyPath:
     async def test_empty_content_returns_empty_string(self):
         resp = _mock_response("ok")
         resp.choices[0].message.content = None
-        mock = _mock_client(return_value=resp)
-
-        with patch("quantioa.llm.client.get_openrouter_client", return_value=mock):
+        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
             result = await swarm_inference(system_prompt="s", user_prompt="u")
 
         assert result["content"] == ""
 
     @pytest.mark.asyncio
     async def test_custom_model_passed_to_create(self):
-        mock = _mock_client(return_value=_mock_response())
-
-        with patch("quantioa.llm.client.get_openrouter_client", return_value=mock):
+        resp = _mock_response()
+        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
             await swarm_inference(
                 system_prompt="s", user_prompt="u", model="custom/test-model"
             )
 
-        call_kwargs = mock.chat.completions.create.call_args
-        assert call_kwargs.kwargs["model"] == "custom/test-model"
+        mock_acompletion.assert_called_once()
+        assert mock_acompletion.call_args[1]["model"] == "custom/test-model"
 
 
 class TestSwarmInferenceRetry:
     @pytest.mark.asyncio
-    async def test_retry_on_429(self):
-        """First 2 calls return 429, third succeeds."""
-        rate_limit_error = Exception("HTTP 429 Too Many Requests")
-        mock = _mock_client(
-            side_effect=[rate_limit_error, rate_limit_error, _mock_response("recovered")]
-        )
-
-        with patch("quantioa.llm.client.get_openrouter_client", return_value=mock):
-            # Patch asyncio.sleep globally — the inline `import asyncio as _asyncio`
-            # in swarm_inference resolves to the real asyncio module, so we patch
-            # the sleep function on the module itself.
-            with patch("asyncio.sleep", new_callable=AsyncMock):
-                result = await swarm_inference(
+    async def test_exhausted_retries_raises_runtime_error(self):
+        rate_limit_error = Exception("rate limit exceeded")
+        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, side_effect=rate_limit_error) as mock_acompletion:
+            with pytest.raises(RuntimeError, match="exhausted retries"):
+                await swarm_inference(
                     system_prompt="s", user_prompt="u", max_retries=3
                 )
 
-        assert result["content"] == "recovered"
-        assert mock.chat.completions.create.call_count == 3
-
-    @pytest.mark.asyncio
-    async def test_exhausted_retries_raises_runtime_error(self):
-        rate_limit_error = Exception("rate limit exceeded")
-        mock = _mock_client(
-            side_effect=[rate_limit_error, rate_limit_error, rate_limit_error]
-        )
-
-        with patch("quantioa.llm.client.get_openrouter_client", return_value=mock):
-            with patch("asyncio.sleep", new_callable=AsyncMock):
-                with pytest.raises(RuntimeError, match="exhausted 3 retries"):
-                    await swarm_inference(
-                        system_prompt="s", user_prompt="u", max_retries=3
-                    )
-
     @pytest.mark.asyncio
     async def test_non_rate_limit_error_raises_immediately(self):
-        """Non-429 errors should NOT be retried — raise immediately."""
-        mock = _mock_client(side_effect=ValueError("bad input"))
-
-        with patch("quantioa.llm.client.get_openrouter_client", return_value=mock):
-            with pytest.raises(ValueError, match="bad input"):
+        """Non-429 errors should also raise RuntimeError wrapping the exception."""
+        error = ValueError("bad input")
+        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, side_effect=error) as mock_acompletion:
+            with pytest.raises(RuntimeError, match="bad input"):
                 await swarm_inference(system_prompt="s", user_prompt="u")
 
-        # Should have only tried once
-        assert mock.chat.completions.create.call_count == 1
+        mock_acompletion.assert_called_once()

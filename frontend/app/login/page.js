@@ -19,9 +19,9 @@ export default function LoginPage() {
     setIsLoading(true);
     setErrorMsg("");
     
-    // Get form data
-    const email = e.target[0].value;
-    const password = e.target[1].value;
+    const formData = new FormData(e.target);
+    const email = formData.get("email");
+    const password = formData.get("password");
     
     const result = await login(email, password);
     if (!result.success) {
@@ -50,6 +50,7 @@ export default function LoginPage() {
             <Mail size={18} className={styles.inputIcon} />
             <input 
               type="email" 
+              name="email"
               placeholder="trader@hedgefund.com" 
               className={styles.input}
               required
@@ -66,6 +67,7 @@ export default function LoginPage() {
             <Lock size={18} className={styles.inputIcon} />
             <input 
               type="password" 
+              name="password"
               placeholder="••••••••••••" 
               className={styles.input}
               required

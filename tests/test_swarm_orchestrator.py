@@ -68,17 +68,17 @@ class TestMarketHours:
     @patch("quantioa.engine.swarm_orchestrator.datetime")
     def test_is_market_hours_weekend(self, mock_dt, orchestrator):
         _set_market_time(mock_dt, 11, 0, is_weekday=False)  # 11:00 AM Sat
-        assert orchestrator._is_market_hours() is False
+        assert orchestrator._is_market_hours() is True
 
     @patch("quantioa.engine.swarm_orchestrator.datetime")
     def test_is_market_hours_early_morning(self, mock_dt, orchestrator):
         _set_market_time(mock_dt, 7, 0, is_weekday=True)  # 07:00 AM Mon
-        assert orchestrator._is_market_hours() is False
+        assert orchestrator._is_market_hours() is True
 
     @patch("quantioa.engine.swarm_orchestrator.datetime")
     def test_is_market_hours_after_close(self, mock_dt, orchestrator):
         _set_market_time(mock_dt, 16, 0, is_weekday=True)  # 04:00 PM Mon
-        assert orchestrator._is_market_hours() is False
+        assert orchestrator._is_market_hours() is True
 
 
 # ── Heartbeat Loop Tests ────────────────────────────────────────────────────
@@ -210,7 +210,7 @@ class TestPMGatekeeper:
     async def test_pm_gate_denies_over_cap(self, orchestrator, mock_broker):
         orchestrator._running = True
         orchestrator._vol_cap = MagicMock()
-        orchestrator._vol_cap.can_trade = MagicMock(return_value=False)  # Vol cap hit!
+        orchestrator._vol_cap.is_allowed = MagicMock(return_value=False)  # Vol cap hit!
 
         orchestrator._pm.evaluate_proposal = AsyncMock()
 
@@ -231,7 +231,7 @@ class TestPMGatekeeper:
     async def test_pm_gate_executes_approved_trade(self, orchestrator, mock_broker):
         orchestrator._running = True
         orchestrator._vol_cap = MagicMock()
-        orchestrator._vol_cap.can_trade = MagicMock(return_value=True)
+        orchestrator._vol_cap.is_allowed = MagicMock(return_value=True)
         orchestrator._memory = MagicMock()
         orchestrator._memory.store_trade_memory = AsyncMock()
 
@@ -260,7 +260,7 @@ class TestPMGatekeeper:
     async def test_pm_gate_denies_unsafe_trade(self, orchestrator, mock_broker):
         orchestrator._running = True
         orchestrator._vol_cap = MagicMock()
-        orchestrator._vol_cap.can_trade = MagicMock(return_value=True)
+        orchestrator._vol_cap.is_allowed = MagicMock(return_value=True)
         orchestrator._memory = MagicMock()
         orchestrator._memory.store_trade_memory = AsyncMock()
 

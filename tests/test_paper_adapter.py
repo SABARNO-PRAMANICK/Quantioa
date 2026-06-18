@@ -133,7 +133,11 @@ class TestBalance:
         )
 
         balance = await broker.get_balance()
-        assert balance["cash"] == 100_000 - 22000.0
+        assert balance["cash"] == 100_000
+        # If price goes up to 23000, equity should reflect the unrealized profit of 1000
+        broker.set_price("NIFTY50", 23000.0)
+        balance = await broker.get_balance()
+        assert balance["total_equity"] == 101_000
 
     @pytest.mark.asyncio
     async def test_get_account_balance(self, broker):
@@ -231,4 +235,4 @@ class TestSummary:
         await broker.connect()
         summary = broker.summary()
         assert "Paper Trading Summary" in summary
-        assert "₹100,000" in summary
+        assert "$100,000" in summary

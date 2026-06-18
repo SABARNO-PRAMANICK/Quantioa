@@ -147,7 +147,7 @@ class TestTWAPStrategy:
         """Small order should get fewer slices automatically."""
         twap = TWAPStrategy()
         parent = twap.generate_schedule("TEST", TradeSide.LONG, 20, 300.0, 2000.0)
-        assert len(parent.children) == 2  # min slices for small qty
+        assert len(parent.children) == 5  # clamped by _TWAP_MIN_SLICES
 
     def test_qty_one_produces_single_slice(self):
         """qty=1 must produce exactly 1 child, never zero-qty slices."""

@@ -118,13 +118,27 @@ class VolatilityRegimeDetector:
 
     def _classify(self, vol_pct: float) -> VolatilityRegime:
         """Map volatility percentage to regime."""
-        if vol_pct < settings.extreme_low_vol_threshold:
+        # Scale thresholds down if we are running on low timeframes (where vol_pct is small)
+        scale = 1.0
+        if self._vol_history:
+            avg_vol = sum(self._vol_history) / len(self._vol_history)
+            if avg_vol < 0.5:
+                scale = 0.06  # Scale 1% -> 0.06%, 3% -> 0.18%, 6% -> 0.36%, 10% -> 0.60%
+            elif avg_vol < 1.5:
+                scale = 0.15
+        
+        extreme_low = settings.extreme_low_vol_threshold * scale
+        low = settings.low_vol_threshold * scale
+        normal = settings.normal_vol_threshold * scale
+        high = settings.high_vol_threshold * scale
+
+        if vol_pct < extreme_low:
             return VolatilityRegime.EXTREME_LOW_VOL
-        elif vol_pct < settings.low_vol_threshold:
+        elif vol_pct < low:
             return VolatilityRegime.LOW_VOL
-        elif vol_pct < settings.normal_vol_threshold:
+        elif vol_pct < normal:
             return VolatilityRegime.NORMAL
-        elif vol_pct < settings.high_vol_threshold:
+        elif vol_pct < high:
             return VolatilityRegime.HIGH_VOL
         else:
             return VolatilityRegime.EXTREME_VOL

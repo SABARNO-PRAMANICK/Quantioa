@@ -55,10 +55,13 @@ def disable_db_session():
     Without this, tests can leak state into a running Postgres instance,
     causing flaky failures (e.g., duplicate emails from previous runs).
     """
+    import quantioa.services.auth.main as auth_main
     from quantioa.services.auth.main import app
     from quantioa.db.engine import get_db
-
     app.dependency_overrides[get_db] = _override_get_db
-    with patch("quantioa.services.auth.main._get_db_session", return_value=None):
+    if hasattr(auth_main, "_get_db_session"):
+        with patch("quantioa.services.auth.main._get_db_session", return_value=None):
+            yield
+    else:
         yield
     app.dependency_overrides.clear()

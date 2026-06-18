@@ -1,5 +1,5 @@
 """
-Tests for database models and CRUD repositories.
+Tests for database models and CRUD operations.
 
 Uses SQLite in-memory for fast testing without Postgres.
 JSONB columns are compiled as JSON for SQLite compatibility.
@@ -8,7 +8,6 @@ JSONB columns are compiled as JSON for SQLite compatibility.
 from __future__ import annotations
 
 import uuid
-
 import pytest
 from sqlalchemy import JSON, create_engine, event, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -17,18 +16,16 @@ from quantioa.db.base import Base
 from quantioa.db.models import (
     AIDecisionLog,
     AuditTrail,
-    BrokerAccount,
     PerformanceSnapshot,
     Trade,
     User,
+    WalletConnection,
 )
 
 # ── SQLite-compatible engine ──────────────────────────────────────────────────
 # Override JSONB → JSON for SQLite (JSONB is Postgres-only)
 
 from sqlalchemy.dialects.postgresql import JSONB
-
-_orig_compile = None
 
 
 @event.listens_for(Base.metadata, "before_create")
@@ -72,7 +69,7 @@ def test_all_tables_created():
     inspector = inspect(_TEST_ENGINE)
     tables = inspector.get_table_names()
     assert "users" in tables
-    assert "broker_accounts" in tables
+    assert "wallet_connections" in tables
     assert "trades" in tables
     assert "ai_decision_log" in tables
     assert "audit_trail" in tables
@@ -83,9 +80,7 @@ def test_user_table_columns():
     inspector = inspect(_TEST_ENGINE)
     columns = {col["name"] for col in inspector.get_columns("users")}
     required = {
-        "id", "email", "password_hash", "role", "subscription_tier",
-        "is_active", "is_verified", "full_name", "pan_number",
-        "kyc_verified_at", "ai_disclosure_accepted", "consent_timestamp",
+        "id", "wallet_address", "role", "is_active", "display_name",
         "risk_tolerance", "max_daily_loss_pct", "max_weekly_drawdown_pct",
         "created_at", "updated_at", "last_login_at",
     }
@@ -99,7 +94,7 @@ def test_trade_table_columns():
         "id", "user_id", "symbol", "side", "quantity",
         "entry_price", "exit_price", "pnl", "pnl_pct",
         "ai_reasoning", "ai_model_used", "status", "exit_reason",
-        "broker_order_id", "strategy_id",
+        "exchange_order_id", "strategy_id",
     }
     assert required.issubset(columns), f"Missing columns: {required - columns}"
 
@@ -115,14 +110,14 @@ def test_ai_decision_log_columns():
     assert required.issubset(columns), f"Missing columns: {required - columns}"
 
 
-def test_broker_accounts_unique_constraint():
-    """Verify user can only have one account per broker type."""
+def test_wallet_connections_unique_constraint():
+    """Verify user can only have one connection per exchange type."""
     inspector = inspect(_TEST_ENGINE)
-    unique_constraints = inspector.get_unique_constraints("broker_accounts")
+    unique_constraints = inspector.get_unique_constraints("wallet_connections")
     constraint_columns = [
         tuple(c["column_names"]) for c in unique_constraints
     ]
-    assert ("user_id", "broker_type") in constraint_columns
+    assert ("user_id", "exchange_type") in constraint_columns
 
 
 # ── Model CRUD Tests ─────────────────────────────────────────────────────────
@@ -130,21 +125,20 @@ def test_broker_accounts_unique_constraint():
 
 def test_create_user(db: Session):
     user = User(
-        email="test@quantioa.com",
-        password_hash="$2b$12$hashed",
-        role="FREE_TRADER",
+        wallet_address="0x1234567890123456789012345678901234567890",
+        role="TRADER",
     )
     db.add(user)
     db.flush()
     assert user.id is not None
-    assert user.email == "test@quantioa.com"
-    assert user.role == "FREE_TRADER"
+    assert user.wallet_address == "0x1234567890123456789012345678901234567890"
+    assert user.role == "TRADER"
     assert user.is_active is True
 
 
-def test_user_unique_email(db: Session):
-    u1 = User(email="unique@test.com", password_hash="hash1")
-    u2 = User(email="unique@test.com", password_hash="hash2")
+def test_user_unique_wallet(db: Session):
+    u1 = User(wallet_address="0xabc", role="TRADER")
+    u2 = User(wallet_address="0xabc", role="TRADER")
     db.add(u1)
     db.flush()
     db.add(u2)
@@ -152,54 +146,54 @@ def test_user_unique_email(db: Session):
         db.flush()
 
 
-def test_create_broker_account(db: Session):
-    user = User(email="broker@test.com", password_hash="hash")
+def test_create_wallet_connection(db: Session):
+    user = User(wallet_address="0xuser", role="TRADER")
     db.add(user)
     db.flush()
 
-    account = BrokerAccount(
+    conn = WalletConnection(
         user_id=user.id,
-        broker_type="UPSTOX",
-        broker_user_id="UPSTOX123",
-        access_token="token",
+        exchange_type="HYPERLIQUID",
+        sub_account_address="0xsub",
+        is_authorized=True,
     )
-    db.add(account)
+    db.add(conn)
     db.flush()
-    assert account.id is not None
-    assert account.broker_type == "UPSTOX"
+    assert conn.id is not None
+    assert conn.exchange_type == "HYPERLIQUID"
 
 
 def test_create_trade(db: Session):
-    user = User(email="trade@test.com", password_hash="hash")
+    user = User(wallet_address="0xtrader", role="TRADER")
     db.add(user)
     db.flush()
 
     trade = Trade(
         user_id=user.id,
-        symbol="RELIANCE",
+        symbol="BTC/USDT",
         side="LONG",
-        quantity=10,
-        entry_price=2500.0,
+        quantity=1,
+        entry_price=50000.0,
         status="OPEN",
     )
     db.add(trade)
     db.flush()
     assert trade.id is not None
-    assert trade.symbol == "RELIANCE"
+    assert trade.symbol == "BTC/USDT"
 
 
 def test_create_ai_decision(db: Session):
-    user = User(email="ai@test.com", password_hash="hash")
+    user = User(wallet_address="0xai", role="TRADER")
     db.add(user)
     db.flush()
 
     decision = AIDecisionLog(
         user_id=user.id,
-        symbol="TCS",
+        symbol="BTC/USDT",
         decision_type="SIGNAL_GENERATION",
         signal="BUY",
         confidence=0.85,
-        model_id="moonshotai/kimi-k2.5",
+        model_id="google/gemini-3.1-flash-lite-preview",
         reasoning="Strong momentum indicators...",
     )
     db.add(decision)
@@ -208,7 +202,7 @@ def test_create_ai_decision(db: Session):
 
 
 def test_create_audit_trail(db: Session):
-    user = User(email="audit@test.com", password_hash="hash")
+    user = User(wallet_address="0xaudit", role="TRADER")
     db.add(user)
     db.flush()
 
@@ -224,18 +218,18 @@ def test_create_audit_trail(db: Session):
 
 def test_cascade_delete_user(db: Session):
     """Deleting a user should cascade-delete all related records."""
-    user = User(email="cascade@test.com", password_hash="hash")
+    user = User(wallet_address="0xcascade", role="TRADER")
     db.add(user)
     db.flush()
 
     trade = Trade(
-        user_id=user.id, symbol="INFY", side="LONG",
-        quantity=5, entry_price=1500.0,
+        user_id=user.id, symbol="BTC/USDT", side="LONG",
+        quantity=1, entry_price=50000.0,
     )
-    account = BrokerAccount(
-        user_id=user.id, broker_type="ZERODHA",
+    conn = WalletConnection(
+        user_id=user.id, exchange_type="HYPERLIQUID",
     )
-    db.add_all([trade, account])
+    db.add_all([trade, conn])
     db.flush()
 
     assert db.execute(
@@ -249,20 +243,20 @@ def test_cascade_delete_user(db: Session):
         select(Trade).where(Trade.user_id == user.id)
     ).scalar_one_or_none() is None
     assert db.execute(
-        select(BrokerAccount).where(BrokerAccount.user_id == user.id)
+        select(WalletConnection).where(WalletConnection.user_id == user.id)
     ).scalar_one_or_none() is None
 
 
 def test_user_repr():
-    user = User(email="repr@test.com", password_hash="hash", role="PRO_TRADER")
-    assert "repr@test.com" in repr(user)
-    assert "PRO_TRADER" in repr(user)
+    user = User(wallet_address="0xrepr", role="TRADER")
+    assert "0xrepr" in repr(user)
+    assert "TRADER" in repr(user)
 
 
 def test_trade_repr():
     trade = Trade(
-        user_id=uuid.uuid4(), symbol="HDFC", side="SHORT",
-        quantity=20, entry_price=1600.0, status="OPEN",
+        user_id=uuid.uuid4(), symbol="BTC/USDT", side="SHORT",
+        quantity=1, entry_price=50000.0, status="OPEN",
     )
-    assert "HDFC" in repr(trade)
+    assert "BTC/USDT" in repr(trade)
     assert "SHORT" in repr(trade)

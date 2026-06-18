@@ -130,12 +130,25 @@ async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionSt
 
         content = response["content"]
         parsed = _extract_json(content)
+        
+        # If the LLM uses native API reasoning (like Gemini Thinking/DeepSeek R1), 
+        # it might return an empty string for the JSON 'reasoning' field and put 
+        # the CoT into reasoning_details.
+        native_reasoning = response.get("reasoning_details") or ""
+        json_reasoning = parsed.get("reasoning", "")
+        
+        final_reasoning = json_reasoning
+        if not json_reasoning or json_reasoning == "No valid JSON reasoning emitted":
+            if native_reasoning:
+                final_reasoning = f"[Native CoT]: {native_reasoning}"
+            else:
+                final_reasoning = "No reasoning emitted by model."
 
         return {
             **state,
             "technical_signal": parsed.get("signal", "HOLD"),
             "technical_confidence": float(parsed.get("confidence", 0.0)),
-            "technical_reasoning": parsed.get("reasoning", "No valid JSON reasoning emitted"),
+            "technical_reasoning": final_reasoning,
             # New: mandatory risk params forwarded to PM and execution layer
             "suggested_stop_loss": parsed.get("suggested_stop_loss"),
             "suggested_target": parsed.get("suggested_target"),
@@ -251,11 +264,15 @@ async def node_pm_orchestrator(state: TradingDecisionState) -> TradingDecisionSt
         # In actual crisis mode, PM enforces larger delays or specific macro overrides
         pass
         
+    reasoning = state.get("technical_reasoning", "")
+    if state.get("error"):
+        reasoning = f"ERROR: {state['error']} | {reasoning}"
+
     return {
         **state,
         "final_signal": technical_signal,
         "confidence": state.get("technical_confidence", 0.0),
-        "reasoning": state.get("technical_reasoning", ""),
+        "reasoning": reasoning,
     }
 
 def build_trading_decision_graph() -> CompiledStateGraph:
@@ -315,3 +332,30 @@ def _extract_json(text: str) -> dict:
             pass
 
     return {}
+
+
+def should_retry(state: dict) -> str:
+    error = state.get("error")
+    retry_count = state.get("retry_count", 0)
+    if error and retry_count < 2:
+        return "retry"
+    return "continue"
+
+
+async def generate_signal(state: dict) -> dict:
+    final_signal = state.get("final_signal", "HOLD")
+    confidence = state.get("confidence", 0.0)
+    reasoning = state.get("reasoning", "")
+    
+    if final_signal != "HOLD":
+        if confidence < 0.65:
+            final_signal = "HOLD"
+        else:
+            pct = int(confidence * 100)
+            reasoning = f"{reasoning} [Signal: {final_signal} ({pct}% confidence)]"
+            
+    return {
+        **state,
+        "final_signal": final_signal,
+        "reasoning": reasoning,
+    }

@@ -128,24 +128,52 @@ class PaperTradingAdapter(BrokerAdapter):
         self._order_counter += 1
         order_id = f"PAPER-{self._order_counter:04d}"
 
-        # Check if closing an existing position
+        # Check if closing or reducing an existing position
         if symbol in self._positions:
             pos = self._positions[symbol]
             if (side == "SHORT" and pos.side == "LONG") or (side == "LONG" and pos.side == "SHORT"):
-                # Close position
-                pnl = pos.unrealized_pnl(price)
-                self._realized_pnl += pnl
-                self._cash += pos.entry_price * pos.quantity + pnl
-                del self._positions[symbol]
-                logger.info(
-                    "PAPER CLOSE %s %s @ $%.2f | P&L: $%.2f",
-                    side, symbol, price, pnl,
-                )
+                # We are reducing or closing the position
+                if qty >= pos.quantity:
+                    # Full close
+                    pnl = pos.unrealized_pnl(price)
+                    self._realized_pnl += pnl
+                    self._cash += pnl
+                    
+                    remaining_qty = qty - pos.quantity
+                    del self._positions[symbol]
+                    logger.info(
+                        "PAPER CLOSE %s %s @ $%.2f | P&L: $%.2f",
+                        side, symbol, price, pnl,
+                    )
+                    
+                    if remaining_qty > 0:
+                        # Open reverse position
+                        self._positions[symbol] = PaperPosition(
+                            symbol=symbol,
+                            side=side,
+                            quantity=remaining_qty,
+                            entry_price=price,
+                            timestamp=time.time(),
+                        )
+                        logger.info("PAPER REVERSE OPEN %s %s x%d @ $%.2f", side, symbol, remaining_qty, price)
+                else:
+                    # Partial close
+                    pnl_fraction = qty / pos.quantity
+                    total_pnl = pos.unrealized_pnl(price)
+                    pnl = total_pnl * pnl_fraction
+                    self._realized_pnl += pnl
+                    self._cash += pnl
+                    pos.quantity -= qty
+                    logger.info(
+                        "PAPER PARTIAL CLOSE %s %s x%d @ $%.2f | P&L: $%.2f | Remaining: x%d",
+                        side, symbol, qty, price, pnl, pos.quantity,
+                    )
             else:
                 # Add to position
                 total_qty = pos.quantity + qty
                 pos.entry_price = (pos.entry_price * pos.quantity + price * qty) / total_qty
                 pos.quantity = total_qty
+                logger.info("PAPER ADD %s %s +x%d @ avg $%.2f", side, symbol, qty, pos.entry_price)
         else:
             # Open new position
             self._positions[symbol] = PaperPosition(
@@ -155,7 +183,7 @@ class PaperTradingAdapter(BrokerAdapter):
                 entry_price=price,
                 timestamp=time.time(),
             )
-            self._cash -= price * qty
+            # DO NOT deduct price * qty from self._cash (perpetual margin model)
             logger.info("PAPER OPEN %s %s x%d @ $%.2f", side, symbol, qty, price)
 
         paper_order = PaperOrder(
