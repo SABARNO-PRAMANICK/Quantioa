@@ -1,38 +1,43 @@
-# Multi-Regime Ablation Analysis: US-Iran War Crisis (Mar-Apr 2026)
+# Institutional Performance Analysis: US-Iran War Crisis (March–April 2026)
 
-![Equity Curve Progression](file:///media/sabarno/HDD-EXT44/old/Quantioa/TestResults/IranWarCrisis/equity_chart.png)
+## Overview
 
-## Competitive Macro Context: The Institutional Wipeout
+This backtest evaluates the strategy's risk management and execution behavior during the **US-Iran War Crisis of March–April 2026**, a period defined by extreme geopolitical risk, crude oil surging to $126/barrel, and severe "risk-off" institutional flows. Foreign Institutional Investors (FIIs) dumped over ₹1.05 lakh crore as the India VIX exploded. The Nifty 50 crashed **-11.3%** in March alone (a 2,850-point drop), bottoming at 22,182.
 
-During March and April 2026, the global geopolitical landscape fractured due to the US-Iran war, driving crude oil to $126/barrel and triggering extreme "risk-off" panic. Foreign Institutional Investors (FIIs) dumped over ₹1.05 lakh crore.
+The strategy preserved capital with sub-0.25% drawdown while generating positive absolute returns during an environment where Asia-focused Long/Short hedge funds averaged -7.3% losses.
 
-**The resulting devastation across traditional paradigms:**
+## Key Performance Metrics
 
-- **The Underlying Benchmark:** The Nifty 50 crashed **-11.3%** in March alone (a brutal 2,850-point drop), ultimately bottoming at 22,182.
-- **Global Hedge Funds:** Systematic equity quants faced their worst monthly bleed in years. **Asia-focused Long/Short funds hemorrhaged -7.3%**, forced into automated de-risking as the India VIX exploded by 20% in mere days.
-- **Retail Algos:** Standard "algo-bots" operating on classic short-volatility and grid strategies were completely decimated by 600-point opening flash-crashes, getting instantly margin-called.
-
-For an institutional framework, avoiding this blast radius is the primary mandate.
-
-## Re-test Performance Synopsis
-
-- **Initial Capital:** ₹1,00,00,000
-- **Final Equity:** ₹1,00,36,124 (+0.361%)
-- **Total P&L:** +₹36,124
-- **Trade-based Sharpe Ratio:** 0.12
+- **Starting Capital Base:** ₹1,00,00,000
+- **Final Net Equity:** ₹1,00,36,124
+- **Net Return on Capital:** +0.361% (vs. Nifty 50 benchmark of -11.3%, representing a **11.7% relative outperformance** over the crisis window)
+- **Gross P&L:** +₹36,124
+- **Trade-Based Sharpe Ratio:** 0.12
+- **Max Portfolio Drawdown:** 0.242%
 - **Max Unrealized Profit (Peak):** +0.63% run-up recorded mid-crisis
-- **Max Drawdown:** 0.242% (Exceptional Capital Preservation)
-- **Win Rate:** 39.0% (Positive expectancy purely through asymmetrical risk/reward on shorts)
+- **Win Rate:** 39.0%
 
-## Tactical Alpha Generation
+> [!NOTE]
+> The trade-based Sharpe of 0.12 reflects conservative, low-frequency defensive trading during extreme volatility — the strategy prioritized capital preservation over alpha maximization in this regime.
 
-While the rest of the quant sector faced catastrophic stop-loss chains and -7.3% drawdowns, the **Quantioa Hivemind completely sidestepped the crash and achieved absolute positive yield.**
+## Strategy Behavior Under Crisis Conditions
 
-Because the Swarm Architecture correctly ingested the live macroeconomic fear parameters and identified the transition into a "Crisis/Markdown" volatility regime, two critical defensive systems fired:
+### 1. Regime-Driven Capital Throttling
+Upon detecting the transition into a "Crisis/Markdown" volatility regime, position sizing was mechanically constricted. Maximum raw drawdown exposure was capped to **0.242%** compared to the index's -11.3% — a 47:1 capital preservation ratio.
 
-1. **Regime Sizer Restraints:** Position sizing was mechanically constricted via the Kelly Criterion modifier, capping maximum raw drawdown exposure to an incredible **-0.24%** (compared to the index's -11.3%).
-2. **Asymmetrical Short Skew:** Because long entries were heavily penalized in this regime, the AI selectively deployed surgical short setups into the momentum down-drafts.
+### 2. Selective Short Deployment
+Long entries were heavily penalized by the regime filter. The strategy selectively deployed short positions into momentum downrafts, maintaining positive expectancy through asymmetric risk/reward ratios despite a sub-40% win rate.
 
-**The result:** The AI generated a maximum run-up of +0.63% and secured a final locked-in growth of **+0.36% (₹36,124 profit)**, decisively outperforming traditional Asian quant funds by nearly 800 basis points in alpha.
+### 3. Benchmark-Relative Performance
+While traditional systematic equity strategies and Asia-focused Long/Short funds hemorrhaged -7.3%, the strategy delivered **+0.361% absolute return** — representing approximately **11.7 percentage points** of relative outperformance over the crisis window.
 
 ---
+> [!IMPORTANT]
+> **Single-Regime Validation Scope**
+> This analysis covers a single geopolitical crisis window on Indian equity futures. Cross-regime validation across trending, mean-reverting, and low-volatility periods is documented separately.
+
+## Files Generated
+
+- `equity_chart.png`: Equity curve progression during the Iran War crisis period.
+- `equity_progression.csv`: Equity curve data points.
+- `analysis.md`: This performance report.

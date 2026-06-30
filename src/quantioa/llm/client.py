@@ -23,27 +23,33 @@ logger = logging.getLogger(__name__)
 litellm.drop_params = True 
 
 # ─── Resilient Routing Configuration ──────────────────────────────────────────
+#
+# Priority chain:
+#   1. Native Gemini API (free tier, no OpenRouter credits needed)
+#   2. OpenRouter Gemini (fallback if native rate-limits)
+#   3. OpenRouter Grok (secondary fallback)
+#   4. OpenRouter Qwen (tertiary fallback)
 
 # Define the distributed pool of endpoints
 _model_cluster = [
     {
         "model_name": "alpha-generator-primary",
         "litellm_params": {
-            "model": "openrouter/google/gemini-3.1-flash-lite-preview",
-            "api_key": settings.openrouter_api_key,
+            "model": "gemini/gemini-3.1-flash-lite-preview",
+            "api_key": settings.gemini_api_key,
         }
     },
     {
         "model_name": "alpha-generator-fallback-1",
         "litellm_params": {
-            "model": "openrouter/x-ai/grok-4.3",
+            "model": "openrouter/google/gemini-3.1-flash-lite-preview",
             "api_key": settings.openrouter_api_key,
         }
     },
     {
         "model_name": "alpha-generator-fallback-2",
         "litellm_params": {
-            "model": "openrouter/x-ai/grok-4.20",
+            "model": "openrouter/x-ai/grok-4.3",
             "api_key": settings.openrouter_api_key,
         }
     },
@@ -102,6 +108,19 @@ async def chat_with_reasoning(
         extra_body["reasoning"] = {"enabled": True}
 
     target_model = model or "alpha-generator-primary"
+
+    # Resolve the actual provider model string to check if it's native Gemini.
+    # Native Gemini API (gemini/ prefix) does not support OpenRouter-specific
+    # extra_body params like {"reasoning": {"enabled": True}}.
+    _resolved_model = target_model
+    for m in _model_cluster:
+        if m["model_name"] == target_model:
+            _resolved_model = m["litellm_params"]["model"]
+            break
+
+    # Strip unsupported params for native Gemini provider
+    if _resolved_model.startswith("gemini/"):
+        extra_body = {}
 
     try:
         async with _concurrency_limit:
