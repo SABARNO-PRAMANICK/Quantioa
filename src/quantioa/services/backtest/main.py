@@ -633,7 +633,6 @@ async def stream_backtest(
                                 _exit_regime_params = regime_sizer.get_params(
                                     _regime_state.cycle,
                                     loop.volatility.current_regime,
-                                    side=side_before,
                                 )
                                 loop._post_close_lockout = _exit_regime_params.exit_cooldown_ticks
                                 loop._ai_sar_cooldown   = 0   # reset
@@ -660,7 +659,6 @@ async def stream_backtest(
                                 _current_regime_params = regime_sizer.get_params(
                                     _regime_state.cycle,
                                     loop.volatility.current_regime,
-                                    side=decision,
                                 )
                                 confirmation = loop.confirmation.check(
                                     signal=ai_signal,
