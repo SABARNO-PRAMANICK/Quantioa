@@ -28,9 +28,18 @@ def mock_cache():
 
 @pytest.mark.asyncio
 async def test_sentiment_service_live_integration(mock_cache):
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key or "your_" in api_key or "sk-or-v1" not in api_key or api_key == "REDACTED_OPENROUTER_KEY":
-        pytest.skip("OPENROUTER_API_KEY not set, invalid or dummy detected")
+    router_url = os.getenv("LLM_ROUTER_URL")
+    if not router_url:
+        pytest.skip("LLM_ROUTER_URL not set (needed for live test)")
+
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.get(f"{router_url}/health")
+            if resp.status_code != 200:
+                pytest.skip(f"Router not healthy: {resp.status_code}")
+    except httpx.RequestError:
+        pytest.skip("Router is unreachable")
 
     service = SentimentService(cache=mock_cache)
     try:

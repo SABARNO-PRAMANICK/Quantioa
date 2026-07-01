@@ -38,6 +38,7 @@ dependencies = [
     "mem0ai>=1.0.10",
     "ccxt>=4.5.58",
     "siwe>=4.4.0",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]

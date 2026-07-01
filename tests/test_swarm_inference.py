@@ -1,90 +1,120 @@
 """
-Tests for Phase 8: swarm_inference() retry logic and error handling.
-All OpenRouter API calls are mocked — no real network requests.
+Tests for Phase 8: swarm_inference() — rewritten for LLM Router compatibility.
+
+Tests both router HTTP mode and fallback direct LiteLLM mode.
+All API calls are mocked — no real network requests.
 """
+
+from __future__ import annotations
+
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
-from quantioa.llm.client import swarm_inference, quant_router
+from quantioa.llm.client import swarm_inference, _router_available
+from quantioa.llm import client as llm_client
 
 
-def _mock_response(content: str = "ok", prompt_tokens: int = 100, completion_tokens: int = 50):
-    """Build a mock chat completion response."""
-    message = MagicMock()
-    message.content = content
-
-    usage = MagicMock()
-    usage.prompt_tokens = prompt_tokens
-    usage.completion_tokens = completion_tokens
-
-    choice = MagicMock()
-    choice.message = message
-
-    response = MagicMock()
-    response.choices = [choice]
-    response.usage = usage
-    return response
+def _mock_http_response(status_code=200, json_data=None):
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.json.return_value = json_data or {}
+    resp.text = "{}"
+    resp.raise_for_status = MagicMock()
+    if status_code >= 400:
+        import httpx
+        resp.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "error", request=MagicMock(), response=resp
+        )
+    return resp
 
 
-class TestSwarmInferenceHappyPath:
+class TestSwarmInferenceRouterMode:
     @pytest.mark.asyncio
-    async def test_successful_call_returns_content_and_usage(self):
-        resp = _mock_response("hello world")
-        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
-            result = await swarm_inference(
-                system_prompt="sys", user_prompt="user"
-            )
+    async def test_successful_call_returns_content_and_usage(self, monkeypatch):
+        monkeypatch.setattr(llm_client, "_router_available", lambda: True)
+        mock_client = AsyncMock()
+        mock_resp = _mock_http_response(200, {
+            "content": "hello world",
+            "usage": {"prompt_tokens": 100, "completion_tokens": 50},
+            "route_id": "gemini-01",
+        })
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        monkeypatch.setattr(llm_client, "_get_http_client", lambda: mock_client)
 
+        result = await swarm_inference(system_prompt="sys", user_prompt="user")
         assert result["content"] == "hello world"
         assert result["usage"]["prompt_tokens"] == 100
         assert result["usage"]["completion_tokens"] == 50
 
     @pytest.mark.asyncio
-    async def test_usage_empty_when_none(self):
-        resp = _mock_response("ok")
-        resp.usage = None
-        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
-            result = await swarm_inference(system_prompt="s", user_prompt="u")
+    async def test_empty_content_returns_empty_string(self, monkeypatch):
+        monkeypatch.setattr(llm_client, "_router_available", lambda: True)
+        mock_client = AsyncMock()
+        mock_resp = _mock_http_response(200, {
+            "content": "",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        })
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        monkeypatch.setattr(llm_client, "_get_http_client", lambda: mock_client)
 
-        assert result["usage"] == {}
-
-    @pytest.mark.asyncio
-    async def test_empty_content_returns_empty_string(self):
-        resp = _mock_response("ok")
-        resp.choices[0].message.content = None
-        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
-            result = await swarm_inference(system_prompt="s", user_prompt="u")
-
+        result = await swarm_inference(system_prompt="s", user_prompt="u")
         assert result["content"] == ""
 
+
+class TestSwarmInferenceFallbackMode:
     @pytest.mark.asyncio
-    async def test_custom_model_passed_to_create(self):
-        resp = _mock_response()
-        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, return_value=resp) as mock_acompletion:
-            await swarm_inference(
-                system_prompt="s", user_prompt="u", model="custom/test-model"
-            )
+    async def test_successful_fallback_call(self, monkeypatch):
+        monkeypatch.setattr(llm_client, "_router_available", lambda: False)
+        mock_router = MagicMock()
+        message = MagicMock()
+        message.content = "fallback ok"
+        usage = MagicMock()
+        usage.prompt_tokens = 100
+        usage.completion_tokens = 50
+        response = MagicMock()
+        response.choices = [MagicMock(message=message)]
+        response.usage = usage
+        mock_router.acompletion = AsyncMock(return_value=response)
+        monkeypatch.setattr(llm_client, "_get_fallback_router", lambda: mock_router)
 
-        mock_acompletion.assert_called_once()
-        assert mock_acompletion.call_args[1]["model"] == "custom/test-model"
-
-
-class TestSwarmInferenceRetry:
-    @pytest.mark.asyncio
-    async def test_exhausted_retries_raises_runtime_error(self):
-        rate_limit_error = Exception("rate limit exceeded")
-        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, side_effect=rate_limit_error) as mock_acompletion:
-            with pytest.raises(RuntimeError, match="exhausted retries"):
-                await swarm_inference(
-                    system_prompt="s", user_prompt="u", max_retries=3
-                )
+        result = await swarm_inference(system_prompt="sys", user_prompt="user")
+        assert result["content"] == "fallback ok"
+        assert result["usage"]["prompt_tokens"] == 100
 
     @pytest.mark.asyncio
-    async def test_non_rate_limit_error_raises_immediately(self):
-        """Non-429 errors should also raise RuntimeError wrapping the exception."""
-        error = ValueError("bad input")
-        with patch.object(quant_router, "acompletion", new_callable=AsyncMock, side_effect=error) as mock_acompletion:
-            with pytest.raises(RuntimeError, match="bad input"):
-                await swarm_inference(system_prompt="s", user_prompt="u")
+    async def test_fallback_error_raises_runtime_error(self, monkeypatch):
+        monkeypatch.setattr(llm_client, "_router_available", lambda: False)
+        mock_router = MagicMock()
+        mock_router.acompletion = AsyncMock(side_effect=Exception("rate limit exceeded"))
+        monkeypatch.setattr(llm_client, "_get_fallback_router", lambda: mock_router)
 
-        mock_acompletion.assert_called_once()
+        with pytest.raises(RuntimeError, match="exhausted retries"):
+            await swarm_inference(system_prompt="s", user_prompt="u", max_retries=3)
+
+
+class TestSwarmInferenceRouterError:
+    @pytest.mark.asyncio
+    async def test_503_all_routes_exhausted(self, monkeypatch):
+        monkeypatch.setattr(llm_client, "_router_available", lambda: True)
+        mock_client = AsyncMock()
+        mock_resp = _mock_http_response(503, {"error": "All routes exhausted"})
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        monkeypatch.setattr(llm_client, "_get_http_client", lambda: mock_client)
+
+        with pytest.raises(RuntimeError, match="exhausted retries"):
+            await swarm_inference(system_prompt="s", user_prompt="u")
+
+    @pytest.mark.asyncio
+    async def test_custom_model_passed_to_router(self, monkeypatch):
+        monkeypatch.setattr(llm_client, "_router_available", lambda: True)
+        mock_client = AsyncMock()
+        mock_resp = _mock_http_response(200, {"content": "ok", "usage": {}})
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        monkeypatch.setattr(llm_client, "_get_http_client", lambda: mock_client)
+
+        await swarm_inference(
+            system_prompt="s", user_prompt="u", model="custom/test-model"
+        )
+        call_args = mock_client.post.call_args
+        payload = call_args[1]["json"] if "json" in call_args[1] else call_args[0][1]
+        assert payload["model"] == "custom/test-model"

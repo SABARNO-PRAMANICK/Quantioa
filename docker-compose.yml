@@ -8,9 +8,10 @@
 #   - trading-engine  : Signal generation + trade execution (port 8002)
 #   - data-service    : Market data collection + streaming (port 8003)
 #   - risk-service    : Risk management + circuit breakers (port 8004)
-#   - ai-service      : AI/LLM orchestration (via OpenRouter) (port 8005)
+#   - ai-service      : AI/LLM orchestration (via LLM Router) (port 8005)
 #   - analytics       : Performance tracking + metrics (port 8006)
 #   - broker-service  : Broker integration (Hyperliquid) (port 8007)
+#   - llm-router      : Centralized LLM routing with 429-aware lease queue (port 8009)
 #
 # Infrastructure:
 #   - postgres        : Primary database (port 5432)
@@ -204,7 +205,8 @@ services:
       REDIS_URL: redis://redis:6379/2
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      LLM_ROUTER_URL: http://llm-router:8000
+      LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
       AI_MODEL: ${AI_MODEL}
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
     depends_on:
@@ -213,6 +215,8 @@ services:
       redis:
         condition: service_healthy
       kafka:
+        condition: service_healthy
+      llm-router:
         condition: service_healthy
     networks:
       - backend-net
@@ -278,9 +282,12 @@ services:
       SERVICE_NAME: ai-service
       SERVICE_MODULE: quantioa.services.ai.main
       REDIS_URL: redis://redis:6379/5
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      LLM_ROUTER_URL: http://llm-router:8000
+      LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
     depends_on:
       redis:
+        condition: service_healthy
+      llm-router:
         condition: service_healthy
     networks:
       - backend-net
@@ -347,9 +354,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
-      GROQ_API_KEY: ${GROQ_API_KEY}
+      LLM_ROUTER_URL: http://llm-router:8000
+      LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
       AI_MODEL: ${AI_MODEL}
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
     volumes:
@@ -360,6 +366,8 @@ services:
       redis:
         condition: service_healthy
       kafka:
+        condition: service_healthy
+      llm-router:
         condition: service_healthy
     networks:
       - backend-net
@@ -378,13 +386,41 @@ services:
       SERVICE_NAME: sentiment-service
       # Write to DB 0 — the shared sentiment namespace read by all services
       REDIS_URL: redis://redis:6379/0
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      LLM_ROUTER_URL: http://llm-router:8000
+      LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
       SENTIMENT_INTERVAL_HOURS: "6"
-      SENTIMENT_SYMBOLS: "NIFTY50,BANKNIFTY"
+      SENTIMENT_SYMBOLS: "BTC/USDC:USDC,ETH/USDC:USDC,SOL/USDC:USDC"
       SENTIMENT_MODE: "auto"
       SENTIMENT_MAX_CALLS: "12"
       SENTIMENT_DAILY_BUDGET: "2.0"
+    depends_on:
+      redis:
+        condition: service_healthy
+      llm-router:
+        condition: service_healthy
+    networks:
+      - backend-net
+
+  # ─── LLM Router ──────────────────────────────────────────────────────────
+  # Centralized LLM routing with 429-aware Redis-backed lease queue.
+  # This is the ONLY container that holds provider API keys.
+  llm-router:
+    build:
+      context: .
+      dockerfile: docker/llm-router.Dockerfile
+    container_name: quantioa-llm-router
+    restart: unless-stopped
+    ports:
+      - "8009:8000"
+    env_file:
+      - .env
+      - .env.llm-router.local
+    environment:
+      SERVICE_NAME: llm-router
+      REDIS_URL: redis://redis:6379/8
+      LLM_ROUTER_CONFIG_FILE: /app/config/llm-router.example.yaml
+      LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
     depends_on:
       redis:
         condition: service_healthy

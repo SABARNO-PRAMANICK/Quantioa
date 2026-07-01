@@ -116,6 +116,14 @@ class Settings(BaseSettings):
     mem0_api_key: str = ""
     mem0_expiry_days_default: int = 14
 
+    # --- LLM Router ---
+    llm_router_url: str = ""                   # e.g. http://llm-router:8000
+    llm_router_internal_token: str = ""        # Bearer token for internal auth
+    llm_router_timeout_seconds: float = 15.0   # HTTP timeout for router calls
+    llm_router_required: bool = False          # If True, fail when router unreachable
+    llm_router_config_file: str = ""           # Path to manifest YAML
+    llm_router_config_json: str = ""           # Inline manifest JSON
+
     # --- Swarm LLM Models ---
     worker_model: str = "google/gemini-3.1-flash-lite-preview"
     pm_model: str = "google/gemini-3.1-flash-lite-preview"
