@@ -3,7 +3,8 @@
 Sentiment Service — standalone process that refreshes sentiment on a schedule.
 
 Runs independently from the trading agent. Calls Perplexity Sonar Pro
-every N hours (default 6) and caches the results in Redis.
+via the internal LLM Router every N hours (default 6) and caches the
+results in Redis.
 
 Run:
     # As a module

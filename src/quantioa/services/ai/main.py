@@ -237,12 +237,13 @@ async def list_models():
     return {
         "primary": {
             "model": settings.ai_model,
-            "provider": "OpenRouter",
-            "features": ["reasoning", "chain-of-thought", "multi-turn"],
+            "provider": "LLM Router (internal)",
+            "features": ["reasoning", "chain-of-thought", "multi-turn", "429-aware-fallback"],
         },
         "sentiment": {
             "model": settings.perplexity_model,
-            "provider": "OpenRouter",
+            "provider": "LLM Router (internal)",
             "features": ["web-search", "news-aggregation"],
         },
     }
+
