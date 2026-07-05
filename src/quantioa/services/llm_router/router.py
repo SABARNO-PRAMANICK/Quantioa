@@ -169,8 +169,13 @@ class LLMRouter:
             logger.warning("Route %s marked EXHAUSTED (402)", deployment.route_id)
 
         elif classified.category == ErrorCategory.AUTH_ERROR:
-            await self._state.mark_disabled(deployment.route_id, classified.message)
-            logger.warning("Route %s marked DISABLED (auth error)", deployment.route_id)
+            # Use a long cooldown instead of permanent DISABLED.
+            # Permanent disable is too risky — transient LiteLLM issues
+            # or key format quirks could kill a route forever.
+            auth_cooldown = 300.0  # 5 minutes
+            cooldown_until = now + auth_cooldown + jitter
+            await self._state.set_cooling_down(deployment.route_id, cooldown_until, classified.message)
+            logger.warning("Route %s cooled down for %.0fs (auth error)", deployment.route_id, auth_cooldown)
 
         elif classified.category in (ErrorCategory.SERVER_ERROR, ErrorCategory.TIMEOUT):
             cooldown_secs = DEFAULT_TIMEOUT_COOLDOWN if classified.category == ErrorCategory.TIMEOUT else DEFAULT_5XX_COOLDOWN

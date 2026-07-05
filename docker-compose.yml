@@ -419,8 +419,10 @@ services:
     environment:
       SERVICE_NAME: llm-router
       REDIS_URL: redis://redis:6379/8
-      LLM_ROUTER_CONFIG_FILE: /app/config/llm-router.example.yaml
+      LLM_ROUTER_CONFIG_FILE: /app/config/llm-router.yaml
       LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
+    volumes:
+      - ./config:/app/config:ro
     depends_on:
       redis:
         condition: service_healthy

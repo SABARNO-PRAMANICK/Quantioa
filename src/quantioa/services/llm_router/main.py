@@ -78,6 +78,13 @@ async def _init_components() -> None:
     _lease_queue = LeaseQueue(_redis, _state_manager)
     _router = LLMRouter(_manifest, _state_manager, _lease_queue)
 
+    # Clear stale route states from previous runs.
+    # Without this, DISABLED/EXHAUSTED routes from a crashed or
+    # misconfigured previous session would permanently block routing.
+    for route_id in _manifest.deployments:
+        await _state_manager.reset_route(route_id)
+    logger.info("Reset all %d route states to READY", len(_manifest.deployments))
+
     logger.info(
         "LLM Router initialized: %d deployments, %d aliases",
         len(_manifest.deployments),

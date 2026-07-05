@@ -117,7 +117,8 @@ def _find_data_file(timeframe: str = "3m", start_date: str | None = None, data_d
 
 @app.get("/stream")
 async def stream_backtest(
-    capital: float = Query(default=100_000.0, description="Initial capital in USD"),
+    capital: float = Query(default=100_000.0, description="LP capital in USD"),
+    gp_flc_pct: float = Query(default=0.03, description="GP First-Loss Capital as fraction of LP capital (e.g. 0.03 = 3%%)"),
     symbol: str = Query(default="BTC/USDT", description="Symbol to backtest"),
     timeframe: str = Query(default="1m", description="Timeframe for the backtest"),
     start_date: str | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
@@ -158,11 +159,27 @@ async def stream_backtest(
             ),
         )
 
+    # ─── First-Loss Capital (FLC) Architecture ─────────────────────────────
+    # The GP's first-loss cushion is a RISK BUDGET for the QDT router only.
+    # It does NOT inflate the actual trading capital. The broker, loop, sizing,
+    # and all display metrics use the real LP capital ($100k).
+    # The GP cushion is injected into the LangGraph state so the QDT router
+    # has a mathematical risk buffer to work with.
+    gp_cushion = capital * gp_flc_pct  # GP's first-loss risk budget (NOT real money)
+
+    logger.info(
+        "FLC Architecture: LP=$%.0f, GP Risk Budget=$%.0f (%.1f%%), Floor=$%.0f",
+        capital, gp_cushion, gp_flc_pct * 100, capital,
+    )
     logger.info("Starting SSE backtest stream with %s (capital=$%.0f)", data_path, capital)
 
     async def event_generator():
         # ── Phase 1: Initialization ──────────────────────────────────
         yield _format_sse("status", {"message": "Connecting to backtest engine..."})
+        yield _format_sse("log", {
+            "level": "info",
+            "message": f"🏦 FLC: Trading with ${capital:,.0f} | GP Risk Budget: ${gp_cushion:,.0f} | Floor: ${capital:,.0f}",
+        })
 
         # Parse interval minutes from timeframe string (e.g. "3m" → 3, "1m" → 1)
         import re as _re
@@ -294,14 +311,16 @@ async def stream_backtest(
 
         last_date = None
 
-        # ── Fix 1: Breakout-Only Re-Entry Gate ───────────────────────────
-        # After a winning trade, only re-enter when price makes a NEW HIGH
-        # above the last profitable exit. Prevents distribution-zone churn.
-        _last_winning_exit: float = 0.0
+        # ── Hysteresis & Re-Entry State ───────────────────────────────
+        _last_macro_regime = "NEUTRAL"
+        _pullback_trigger_price: float = 0.0
+        _pullback_confirmed: bool = False
+        _ticks_since_exit: int = 0
+        _last_exit_price: float = 0.0
 
-        # ── Fix 2: Anti-Martingale Position Scaling ──────────────────────
-        # Halve position size on each consecutive loss. Reset on a win.
+        # ── Anti-Martingale + Cooldown State ──────────────────────────────
         _consecutive_losses: int = 0
+        _cooldown_served_for: int = -1  # Track which streak the cooldown was served for
         
         last_funding_time = 0.0
         last_price_event = None
@@ -326,6 +345,9 @@ async def stream_backtest(
                 loop.indicators.reset_session()
             last_date = current_date
             
+            if _pullback_trigger_price > 0 and event.close <= _pullback_trigger_price:
+                _pullback_confirmed = True
+                
             tick_count += 1
             
             # Run through the full production pipeline
@@ -425,11 +447,19 @@ async def stream_backtest(
                     _volatility_regime = "CRISIS_MODE" if _natr > 0.20 else (
                                          "HIGH_VOLATILITY" if _natr > 0.15 else "NORMAL")
 
-                    # Define regime based on MACRO trend (15-min 200 EMA approx = 3000 EMA on 1m chart)
-                    _market_regime = "BEARISH" if _price_vs_ema3000 < -0.1 else (
-                                     "BULLISH" if _price_vs_ema3000 > 0.1 else "NEUTRAL")
+                    # ── Hysteresis State Machine ──
+                    _upper_trigger = 0.15
+                    _lower_trigger = 0.05
+                    if _price_vs_ema3000 > _upper_trigger or (_last_macro_regime == "BULLISH" and _price_vs_ema3000 >= _lower_trigger):
+                        _market_regime = "BULLISH"
+                    elif _price_vs_ema3000 < -_upper_trigger or (_last_macro_regime == "BEARISH" and _price_vs_ema3000 <= -_lower_trigger):
+                        _market_regime = "BEARISH"
+                    else:
+                        _market_regime = "NEUTRAL"
+                    _last_macro_regime = _market_regime
 
                     ind_dict = {
+                        "close": event.close,
                         "rsi": loop.indicators.rsi.value,
                         "atr": loop.indicators.atr.value,
                         "natr": _natr,
@@ -456,8 +486,11 @@ async def stream_backtest(
                             "total_trades": len(trades_list),
                             "win_rate": win_rate,
                             "max_drawdown": dd_pct,
-                            "sharpe_ratio": 0.0,  # live approx not computed per-tick
+                            "sharpe_ratio": 0.0,
                         },
+                        "current_total_capital": current_equity,
+                        "peak_equity": peak_equity,
+                        "gp_flc_cushion": gp_cushion,
                     }
 
                     yield _format_sse("log", {
@@ -534,11 +567,14 @@ async def stream_backtest(
                     elif decision == "SHORT":
                         decision = "SELL"
 
-                    # Execute at ≥0.73 confidence — the AI's natural output for
-                    # directional signals is 75% (NEUTRAL regime) and 85%
-                    # (BEARISH/BULLISH). The old gate of 0.78 created a dead zone
-                    # where 75% signals were generated but never fired.
-                    if decision in ("BUY", "SELL") and confidence >= 0.73:
+                    # ── Asymmetric Gating & Execution ──
+                    _req_conf = 0.80
+                    if decision == "BUY" and _last_macro_regime == "BULLISH": _req_conf = 0.70
+                    elif decision == "SELL" and _last_macro_regime == "BULLISH": _req_conf = 0.90
+                    elif decision == "BUY" and _last_macro_regime == "BEARISH": _req_conf = 0.90
+                    elif decision == "SELL" and _last_macro_regime == "BEARISH": _req_conf = 0.70
+
+                    if decision in ("BUY", "SELL") and confidence >= _req_conf:
                         _ema3000_live = loop.indicators.ema_3000.value or event.close
                         _price_vs_ema3000_live = (event.close - _ema3000_live) / _ema3000_live * 100 if _ema3000_live > 0 else 0.0
                         macro_bull_trend = _price_vs_ema3000_live > 0.3  # Lowered from 1.0% — EMA converges slowly
@@ -548,27 +584,19 @@ async def stream_backtest(
                             or macro_bull_trend
                             or _sentiment_bull
                         )
-
-                        # Phase 2: Scale post-close lockout based on regime
-                        # After a winning trade, wait ~15 hours (300 ticks) to let
-                        # distribution-zone chop resolve before re-entering.
-                        # Before any win, use the normal 50-tick cooldown.
-                        if is_extreme_bull and _last_winning_exit > 0:
-                            loop._stop_lockout_ticks = 300
-                        else:
-                            loop._stop_lockout_ticks = 5  # Lowered from 50 to allow fast trend re-entry
-
-                        # Phase 3: Profit Protection Ratchet
-                        # Once we've accumulated meaningful profit, raise the bar for new entries
-                        _confidence_gate = 0.73
-                        if current_equity > capital * 1.005:  # up 0.5%+
-                            _confidence_gate = 0.85
-                        if confidence < _confidence_gate and not loop._in_position:
+                        
+                        # ── Exponential Cooldown Circuit Breaker ──
+                        # Only apply once per loss-streak level to avoid infinite re-arming
+                        if _consecutive_losses >= 2 and _cooldown_served_for < _consecutive_losses:
+                            _is_trend_aligned = (decision == "BUY" and _last_macro_regime == "BULLISH") or (decision == "SELL" and _last_macro_regime == "BEARISH")
+                            _phi = 1.5 if _is_trend_aligned else 2.5
+                            _d_ticks = int(30 * (_phi ** (_consecutive_losses - 2)))
+                            _cooldown_served_for = _consecutive_losses
                             yield _format_sse("log", {
-                                "level": "ai_thought",
-                                "message": f"⏳ Profit ratchet active: need {_confidence_gate:.0%} confidence, got {confidence:.0%}. Protecting gains.",
+                                "level": "warn",
+                                "message": f"⏳ Consecutive loss cooldown: {_consecutive_losses} losses → {_d_ticks} tick pause.",
                             })
-                            loop._ai_lockout_ticks = 3
+                            loop._ai_lockout_ticks = _d_ticks
                             continue
                         
                         if is_extreme_bull and decision == "SELL":
@@ -611,10 +639,19 @@ async def stream_backtest(
 
                                 # Track wins/losses for re-entry gate + anti-martingale
                                 if pnl > 0:
-                                    _last_winning_exit = event.close
+                                    _atr_val = ind_dict.get("atr", 0.0) or 1.0
+                                    _pullback_trigger_price = event.close - 1.5 * _atr_val
+                                    _pullback_confirmed = False
                                     _consecutive_losses = 0
+                                    _cooldown_served_for = -1
+                                    _last_exit_price = event.close
+                                    _ticks_since_exit = 0
                                 else:
                                     _consecutive_losses += 1
+                                    _pullback_trigger_price = 0.0
+                                    _pullback_confirmed = False
+                                    _last_exit_price = event.close
+                                    _ticks_since_exit = 0
 
                                 yield _format_sse("trade", {
                                     "action": "EXIT",
@@ -648,12 +685,39 @@ async def stream_backtest(
                                     "level": "ai_thought",
                                     "message": f"⏳ Post-close lockout active ({loop._post_close_lockout} ticks). No new entry.",
                                 })
-                            # Fix 1: Breakout-Only Re-Entry Gate
-                            elif is_extreme_bull and _last_winning_exit > 0 and event.close < _last_winning_exit:
-                                yield _format_sse("log", {
-                                    "level": "ai_thought",
-                                    "message": f"⏳ Breakout gate: price ${event.close:,.0f} < last winning exit ${_last_winning_exit:,.0f}. Waiting for new high.",
-                                })
+                            # Volatility-Targeted Pullback Re-Entry Gate
+                            elif _pullback_trigger_price > 0 and not _pullback_confirmed:
+                                _ticks_since_exit += 1
+                                _breakout_price = _last_exit_price + 1.0 * ind_dict["atr"]
+                                if event.close > _breakout_price:
+                                    yield _format_sse("log", {
+                                        "level": "ai_thought",
+                                        "message": f"📈 Trend continuation breakout (Price > ${_breakout_price:,.0f}). Canceling pullback wait.",
+                                    })
+                                    _pullback_trigger_price = 0.0
+                                elif _ticks_since_exit > 30:
+                                    yield _format_sse("log", {
+                                        "level": "ai_thought",
+                                        "message": f"⏳ Pullback gate timed out (30 ticks). Re-joining trend.",
+                                    })
+                                    _pullback_trigger_price = 0.0
+                                else:
+                                    yield _format_sse("log", {
+                                        "level": "ai_thought",
+                                        "message": f"⏳ Pullback gate: Waiting for price to drop to ${_pullback_trigger_price:,.0f} to confirm pullback support.",
+                                    })
+                            elif _pullback_confirmed:
+                                _sma20_val = loop.indicators.sma_20.value
+                                _momentum_ok = (_sma20_val > 0 and event.close > _sma20_val and ind_dict["macd_hist"] > 0)
+                                if not _momentum_ok:
+                                    yield _format_sse("log", {
+                                        "level": "ai_thought",
+                                        "message": f"⏳ Pullback gate: Waiting for momentum confirmation (Price > SMA20 & MACD_H > 0).",
+                                    })
+                                else:
+                                    # Momentum confirmed — reset pullback state and allow entry
+                                    _pullback_trigger_price = 0.0
+                                    _pullback_confirmed = False
                             else:
                                 # Dynamically fetch parameters aligned with the proposed trade direction
                                 _current_regime_params = regime_sizer.get_params(
@@ -678,6 +742,17 @@ async def stream_backtest(
                                     else:
                                         alloc_pct = confirmation.position_size_pct * _regime_cap_mult
 
+                                    # Dynamic Kelly Scaling under Drawdown
+                                    _absolute_floor = capital - gp_cushion
+                                    if peak_equity > _absolute_floor:
+                                        _drawdown = peak_equity - current_equity
+                                        _max_allowed = peak_equity - _absolute_floor
+                                        _scale_factor = 1.0 - 1.2 * (_drawdown / _max_allowed) if _max_allowed > 0 else 1.0
+                                        _kappa = max(0.05 / 0.25, _scale_factor)
+                                    else:
+                                        _kappa = 1.0
+                                        
+                                    alloc_pct = alloc_pct * _kappa
                                     kc_qty = max(1, int((capital * (alloc_pct / 100.0)) / max(_first_price, 1)))
                                     # Reasonable ceiling for demo: capture trend profit
                                     _demo_ceiling = int(qty * 17.0)
@@ -755,11 +830,18 @@ async def stream_backtest(
             if action == "STOPPED":
                 # Track wins/losses for re-entry gate + anti-martingale (stop-out path)
                 _stop_pnl = result.get("pnl", 0.0)
+                _last_exit_price = event.close
+                _ticks_since_exit = 0
                 if _stop_pnl and _stop_pnl > 0:
-                    _last_winning_exit = event.close
+                    _atr_safe = _atr if _atr > 0 else 1.0
+                    _pullback_trigger_price = event.close - 1.5 * _atr_safe
+                    _pullback_confirmed = False
                     _consecutive_losses = 0
+                    _cooldown_served_for = -1
                 else:
                     _consecutive_losses += 1
+                    _pullback_trigger_price = 0.0
+                    _pullback_confirmed = False
 
             if action in ("ENTRY", "EXIT", "STOPPED"):
                 side = result.get("side", loop._position_side) or "FLAT"

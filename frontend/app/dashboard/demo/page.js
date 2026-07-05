@@ -63,7 +63,7 @@ export default function LiveDemoPage() {
   const [trades, setTrades]           = useState([]);
   const [metrics, setMetrics]         = useState({
     return: 0, maxDD: 0, trades: 0, wins: 0, winRate: 0,
-    totalPnl: 0, instrument: "—", posSize: "—",
+    totalPnl: 0, instrument: "—", posSize: "—", liveEquity: 0,
   });
   const [capitalInput, setCapitalInput] = useState(100_000);
   const [activeCapital, setActiveCapital] = useState(100_000);
@@ -86,7 +86,7 @@ export default function LiveDemoPage() {
     setDataPoints([]);
     setTrades([]);
     setFinalStats(null);
-    setMetrics({ return: 0, maxDD: 0, trades: 0, wins: 0, winRate: 0, totalPnl: 0, instrument: "—", posSize: "—" });
+    setMetrics({ return: 0, maxDD: 0, trades: 0, wins: 0, winRate: 0, totalPnl: 0, instrument: "—", posSize: "—", liveEquity: capitalInput });
     setAiLogs([{
       time: new Date().toLocaleTimeString(),
       level: "info",
@@ -147,11 +147,11 @@ export default function LiveDemoPage() {
         return next.length > 1500 ? next.slice(next.length - 1500) : next;
       });
       setMetrics(prev => {
-        const cap = capitalInput || activeCapital;
+        const cap = activeCapital;
         const ret = ((parsed.equity - cap) / cap) * 100;
         if (parsed.equity > currentPeakRef.current) currentPeakRef.current = parsed.equity;
         const currentDD = ((currentPeakRef.current - parsed.equity) / currentPeakRef.current) * 100;
-        return { ...prev, return: ret, maxDD: Math.max(prev.maxDD, currentDD) };
+        return { ...prev, return: ret, maxDD: Math.max(prev.maxDD, currentDD), liveEquity: parsed.equity };
       });
     });
 
@@ -215,7 +215,7 @@ export default function LiveDemoPage() {
   };
 
   // ── Derived display values ─────────────────────────────────────────────────
-  const liveEquity = activeCapital * (1 + metrics.return / 100);
+  const liveEquity = metrics.liveEquity || activeCapital;
   const pnlColor   = metrics.return >= 0 ? styles.textGreen : styles.textRed;
   const activeScenario = SCENARIOS[scenarioId];
   const dateStart = activeScenario.start;
