@@ -62,7 +62,7 @@ def classify_error(exc: Exception) -> ClassifiedError:
     retry_after = _extract_retry_after(exc)
 
     # ── 429 Rate Limited ──────────────────────────────────────────────────
-    if status_code == 429 or "rate" in exc_str and "limit" in exc_str:
+    if status_code == 429 or ("rate" in exc_str and "limit" in exc_str):
         return ClassifiedError(
             category=ErrorCategory.RATE_LIMITED,
             retry_after=retry_after,
@@ -72,7 +72,7 @@ def classify_error(exc: Exception) -> ClassifiedError:
         )
 
     # ── 402 Insufficient Credits (OpenRouter) ─────────────────────────────
-    if status_code == 402 or "insufficient" in exc_str and "credit" in exc_str:
+    if status_code == 402 or ("insufficient" in exc_str and "credit" in exc_str):
         return ClassifiedError(
             category=ErrorCategory.INSUFFICIENT_CREDITS,
             message=str(exc),
@@ -81,7 +81,7 @@ def classify_error(exc: Exception) -> ClassifiedError:
         )
 
     # ── 401 / 403 Auth Errors ─────────────────────────────────────────────
-    if status_code in (401, 403) or "invalid" in exc_str and "key" in exc_str:
+    if status_code in (401, 403) or ("invalid" in exc_str and "key" in exc_str):
         return ClassifiedError(
             category=ErrorCategory.AUTH_ERROR,
             message=str(exc),

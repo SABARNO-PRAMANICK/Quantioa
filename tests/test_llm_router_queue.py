@@ -219,6 +219,7 @@ class TestConcurrencyStressAndRateLimits:
     @pytest.mark.asyncio
     async def test_capabilities_filtering(self, queue):
         d_no_reasoning = _make_deployment("route-basic", priority=10)
+        d_no_reasoning.capabilities.supports_reasoning = False
         d_reasoning = _make_deployment("route-smart", priority=20)
         d_reasoning.capabilities.supports_reasoning = True
         

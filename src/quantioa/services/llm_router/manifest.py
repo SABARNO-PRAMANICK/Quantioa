@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 class DeploymentCapabilities:
     """Feature flags for a deployment."""
 
-    supports_reasoning: bool = False
+    supports_reasoning: bool = True
     supports_json_mode: bool = True
     supports_extra_body: bool = True
 
@@ -193,7 +193,7 @@ def _validate_manifest(raw: dict[str, Any]) -> RouterManifest:
 
         caps_raw = d.get("capabilities", {})
         capabilities = DeploymentCapabilities(
-            supports_reasoning=caps_raw.get("supports_reasoning", False),
+            supports_reasoning=caps_raw.get("supports_reasoning", True),
             supports_json_mode=caps_raw.get("supports_json_mode", True),
             supports_extra_body=caps_raw.get("supports_extra_body", True),
         )
