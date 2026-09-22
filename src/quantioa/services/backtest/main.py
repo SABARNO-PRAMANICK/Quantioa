@@ -57,6 +57,18 @@ def _format_sse(event_type: str, data: dict) -> str:
     return f"event: {event_type}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
+SCENARIO_FILE_MAP: dict[str, str] = {
+    "ftx_collapse": "ftx_collapse",
+    "etf_approval": "etf_rally",
+    "etf_rally": "etf_rally",
+    "volatility_desert": "summer_chop",
+    "summer_chop": "summer_chop",
+    "yen_flash_crash": "yen_crash",
+    "yen_crash": "yen_crash",
+    "meme_mania": "meme_mania",
+}
+
+
 def _find_data_file(timeframe: str = "3m", start_date: str | None = None, data_dir: str = "data", scenario: str | None = None) -> str | None:
     """Find the best matching data file for the backtest.
     
@@ -72,8 +84,9 @@ def _find_data_file(timeframe: str = "3m", start_date: str | None = None, data_d
     if hist_dir.exists():
         # Try scenario-based matching first
         if scenario:
-            for f in sorted(hist_dir.glob(f"{scenario}*.json")):
-                logger.info("Data file selected by scenario '%s': %s", scenario, f.name)
+            mapped_scenario = SCENARIO_FILE_MAP.get(scenario, scenario)
+            for f in sorted(hist_dir.glob(f"{mapped_scenario}*.json")):
+                logger.info("Data file selected by scenario '%s' (mapped to '%s'): %s", scenario, mapped_scenario, f.name)
                 return str(f)
         # Try date-based matching
         if start_date:
@@ -135,8 +148,9 @@ async def stream_backtest(
     """
     data_path = None
     if scenario:
+        mapped_scenario = SCENARIO_FILE_MAP.get(scenario, scenario)
         clean_sym = symbol.replace("/", "_").replace(":", "_")
-        json_path = Path(f"data/historical/{scenario}_{clean_sym}.json")
+        json_path = Path(f"data/historical/{mapped_scenario}_{clean_sym}.json")
         if json_path.exists():
             data_path = str(json_path)
             logger.info("Found JSON regime file: %s", data_path)
@@ -304,8 +318,8 @@ async def stream_backtest(
         tick_count = 0
         peak_equity = capital
         # AI portfolio-manager sync cadence:
-        # 1-minute execution mandated by volatility audit to eliminate latency death-loops
-        fallback_ticks = 1
+        # Re-evaluate portfolio every 20 bars (20 minutes) during periods of no technical signals
+        fallback_ticks = 20
         # Indicator warm-up: EMA(3000) needs data, but we start using proxies early
         WARMUP_TICKS = 60
 
@@ -414,11 +428,11 @@ async def stream_backtest(
                     should_invoke_ai = True
                     trigger_reason = f"Indicator signal detected: {sig_val} (conf={signal.confidence:.2f})"
 
-            # Periodic Portfolio Manager Sync (every 1 minute)
+            # Periodic Portfolio Manager Sync (every N minutes)
             ticks_since_last_ai += 1
             if ticks_since_last_ai >= fallback_ticks and not should_invoke_ai:
                 should_invoke_ai = True
-                trigger_reason = "1-Minute Tick-by-Tick Synchronization"
+                trigger_reason = f"{fallback_ticks}-Minute Periodic Synchronization"
 
             if should_invoke_ai and ai_graph is not None:
                 yield _format_sse("log", {
@@ -814,8 +828,10 @@ async def stream_backtest(
                         "level": "warn",
                         "message": f"AI error: {e}. Continuing with technical filters.",
                     })
-
-                ticks_since_last_ai = 0
+                    # Add backoff so rate-limited router doesn't get flooded every tick
+                    ticks_since_last_ai = -15
+                else:
+                    ticks_since_last_ai = 0
 
             elif should_invoke_ai and ai_graph is None:
                 # No AI available — just log the fallback

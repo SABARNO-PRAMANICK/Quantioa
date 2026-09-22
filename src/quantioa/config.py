@@ -125,8 +125,8 @@ class Settings(BaseSettings):
     llm_router_config_json: str = ""           # Inline manifest JSON
 
     # --- Swarm LLM Models ---
-    worker_model: str = "google/gemini-3.1-flash-lite-preview"
-    pm_model: str = "google/gemini-3.1-flash-lite-preview"
+    worker_model: str = "gemini/gemini-3.8-flash"
+    pm_model: str = "gemini/gemini-3.8-flash"
 
     # --- Anomaly Detector ---
     anomaly_composite_trigger: float = 0.60

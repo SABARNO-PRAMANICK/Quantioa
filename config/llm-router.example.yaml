@@ -54,7 +54,7 @@ deployments:
   - route_id: gemini-01-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
+    model: gemini/gemini-3.8-flash
     api_key_env: GEMINI_API_KEY_01
     priority: 10
     quota_scope: gemini-project-01
@@ -64,7 +64,7 @@ deployments:
   - route_id: gemini-02-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
+    model: gemini/gemini-3.8-flash
     api_key_env: GEMINI_API_KEY_02
     priority: 10
     quota_scope: gemini-project-02
@@ -74,7 +74,7 @@ deployments:
   - route_id: openrouter-01-gemini
     alias_group: openrouter-gemini-pool
     provider: openrouter
-    model: openrouter/google/gemini-3.1-flash-lite-preview
+    model: openrouter/google/gemini-3.8-flash
     api_key_env: OPENROUTER_API_KEY_01
     priority: 20
     quota_scope: openrouter-account-01

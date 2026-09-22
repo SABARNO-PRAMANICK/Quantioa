@@ -360,6 +360,7 @@ services:
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
     volumes:
       - ./data:/app/data:ro
+      - ./src:/app/src:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -442,7 +443,7 @@ services:
       - "3000:3000"
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_API_URL: http://api-gateway:8000
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
     security_opt:
       - no-new-privileges:true
     read_only: true

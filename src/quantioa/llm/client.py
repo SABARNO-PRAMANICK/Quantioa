@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Any
 
 import httpx
@@ -64,18 +65,40 @@ def _get_fallback_router():
 
     litellm.drop_params = True
 
+    # Gather all available Gemini keys for multi-key pool load-balancing
+    gemini_keys = []
+    if settings.gemini_api_key:
+        gemini_keys.append(settings.gemini_api_key)
+    for i in range(1, 11):
+        k = os.getenv(f"GEMINI_API_KEY_{i:02d}")
+        if k and k not in gemini_keys:
+            gemini_keys.append(k)
+
     _model_cluster = [
         {
             "model_name": "alpha-generator-primary",
             "litellm_params": {
+                "model": "gemini/gemini-3.8-flash",
+                "api_key": k,
+                "temperature": 1.0,
+            },
+        }
+        for k in (gemini_keys or [""])
+    ] + [
+        {
+            "model_name": "alpha-generator-fallback-gemini",
+            "litellm_params": {
                 "model": "gemini/gemini-3.1-flash-lite-preview",
-                "api_key": settings.gemini_api_key,
-            }
-        },
+                "api_key": k,
+                "temperature": 1.0,
+            },
+        }
+        for k in (gemini_keys or [""])
+    ] + [
         {
             "model_name": "alpha-generator-fallback-1",
             "litellm_params": {
-                "model": "openrouter/google/gemini-3.1-flash-lite-preview",
+                "model": "openrouter/google/gemini-3.8-flash",
                 "api_key": settings.openrouter_api_key,
             }
         },
@@ -102,19 +125,21 @@ def _get_fallback_router():
         },
     ]
 
+    primary_fallbacks = ["alpha-generator-fallback-gemini"]
+    if settings.openrouter_api_key:
+        primary_fallbacks.extend([
+            "alpha-generator-fallback-1",
+            "alpha-generator-fallback-2",
+            "alpha-generator-fallback-3",
+        ])
+
+    fallbacks = [{"alpha-generator-primary": primary_fallbacks}]
+
     _fallback_router = Router(
         model_list=_model_cluster,
-        fallbacks=[
-            {
-                "alpha-generator-primary": [
-                    "alpha-generator-fallback-1",
-                    "alpha-generator-fallback-2",
-                    "alpha-generator-fallback-3",
-                ]
-            }
-        ],
-        num_retries=3,
-        retry_after=5,
+        fallbacks=fallbacks,
+        num_retries=1,
+        retry_after=0.1,
         routing_strategy="simple-shuffle",
     )
     return _fallback_router
