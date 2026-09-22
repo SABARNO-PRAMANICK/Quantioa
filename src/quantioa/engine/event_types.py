@@ -51,6 +51,8 @@ class MarketEvent(BaseEvent):
     ask: float | None = None
     bid_qty: int | None = None
     ask_qty: int | None = None
+    funding_rate: float | None = None  # For perpetual contracts
+    mark_price: float | None = None    # Exchange mark price
     is_historical: bool = False
 
     @model_validator(mode="after")
@@ -100,7 +102,7 @@ class OrderEvent(BaseEvent):
     limit_price: float | None = None
     stop_loss: float | None = None
     take_profit: float | None = None
-    product: ProductType = ProductType.INTRADAY
+    product: ProductType = ProductType.ISOLATED_MARGIN
     validity: OrderValidity = OrderValidity.DAY
     is_simulated: bool = False
 

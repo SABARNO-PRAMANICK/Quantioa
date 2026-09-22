@@ -22,6 +22,7 @@ class StopLossType(str, Enum):
     FIXED_PCT = "fixed_pct"
     ATR_MULTIPLE = "atr_multiple"
     SUPPORT_LEVEL = "support_level"
+    NONE = "none"
 
 
 class TakeProfitType(str, Enum):
@@ -29,13 +30,15 @@ class TakeProfitType(str, Enum):
     ATR_MULTIPLE = "atr_multiple"
     RESISTANCE_LEVEL = "resistance_level"
     TRAILING = "trailing"
+    NONE = "none"
 
 
 class CommissionModelConfig(str, Enum):
-    INDIA_EQUITY = "india_equity"
-    INDIA_FO = "india_fo"
+    HYPERLIQUID = "hyperliquid"
+    DYDX = "dydx"
     ZERO = "zero"
     CUSTOM = "custom"
+
 
 
 class SlippageModelConfig(str, Enum):
@@ -63,11 +66,11 @@ class EntryLogic(BaseModel):
 
 class StopLossRule(BaseModel):
     type: StopLossType
-    value: float
+    value: float = 0.0
 
 class TakeProfitRule(BaseModel):
     type: TakeProfitType
-    value: float
+    value: float = 0.0
 
 class TrailingStopRule(BaseModel):
     enabled: bool = False
@@ -98,7 +101,7 @@ class BacktestConfig(BaseModel):
     start_date: str
     end_date: str
     initial_capital: float
-    commission_model: CommissionModelConfig = CommissionModelConfig.INDIA_EQUITY
+    commission_model: CommissionModelConfig = CommissionModelConfig.HYPERLIQUID
     slippage_model: SlippageModelConfig = SlippageModelConfig.REALISTIC
     include_delisted: bool = True
 

@@ -20,6 +20,9 @@ from quantioa.api.security import get_current_user
 from quantioa.db.engine import get_db
 from quantioa.db.crud import TradeRepo, PerformanceSnapshotRepo
 from quantioa.db.models import User
+import logging
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quantioa Risk Service", version="0.1.0")
 
@@ -72,7 +75,7 @@ async def get_risk_metrics(user: dict[str, Any] = Depends(get_current_user), db:
         returns = returns[np.isfinite(returns)]
 
         if len(returns) > 1 and np.std(returns) > 0:
-            risk_free = 0.065 / 252  # Indian T-Bill daily
+            risk_free = 0.045 / 365  # US 10Y Treasury daily (crypto benchmark)
             sharpe_ratio = round(float((np.mean(returns) - risk_free) / np.std(returns) * np.sqrt(252)), 2)
 
             downside = returns[returns < 0]

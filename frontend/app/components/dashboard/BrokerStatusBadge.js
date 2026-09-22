@@ -46,12 +46,12 @@ export function BrokerStatusBadge() {
   };
 
   const getConsolidatedStatus = () => {
-    const upstoxStatus = checkBrokerStatus(status.upstox);
-    const zerodhaStatus = checkBrokerStatus(status.zerodha);
+    const mainnetStatus = checkBrokerStatus(status.hyperliquid_mainnet);
+    const testnetStatus = checkBrokerStatus(status.hyperliquid_testnet);
 
-    const anyWarning = upstoxStatus.isWarning || zerodhaStatus.isWarning;
-    const anyConnected = (upstoxStatus.isConnected && !upstoxStatus.isExpired) || 
-                         (zerodhaStatus.isConnected && !zerodhaStatus.isExpired);
+    const anyWarning = mainnetStatus.isWarning || testnetStatus.isWarning;
+    const anyConnected = (mainnetStatus.isConnected && !mainnetStatus.isExpired) || 
+                         (testnetStatus.isConnected && !testnetStatus.isExpired);
 
     if (anyWarning) {
       return "WARNING";
@@ -76,7 +76,7 @@ export function BrokerStatusBadge() {
         title="No active brokers connected"
       >
         <AlertCircle size={14} /> 
-        Broker Disconnected
+        Vault Disconnected
       </div>
     );
   }
@@ -93,7 +93,7 @@ export function BrokerStatusBadge() {
         title="One or more broker tokens expire soon"
       >
         <AlertTriangle size={14} /> 
-        Broker Connection Expiring
+        Vault Connection Expiring
       </div>
     );
   }
@@ -110,7 +110,7 @@ export function BrokerStatusBadge() {
       title="Broker connected and healthy"
     >
       <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#10b981' }} />
-      Broker Connected
+      Vault Connected
     </div>
   );
 }

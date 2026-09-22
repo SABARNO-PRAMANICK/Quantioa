@@ -3,10 +3,10 @@ SQLAlchemy ORM models for the Quantioa trading platform.
 
 All tables use user_id foreign keys for multi-tenant isolation.
 Indexes are designed for the most common query patterns:
-- User lookup by email
+- User lookup by wallet address
 - Trades by user + symbol + time range
-- AI decision log by user + symbol (5-year SEBI audit trail)
-- Broker accounts by user + broker type
+- AI decision log by user + symbol
+- Wallet connections by user
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def _uuid() -> uuid.UUID:
 
 
 class User(Base):
-    """Platform user — the root of all multi-tenant data.
+    """Platform user — wallet-connected crypto trader.
 
     Every table references ``user_id`` for tenant isolation.
     """
@@ -58,19 +58,12 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=_uuid
     )
-    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
-    password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    role: Mapped[str] = mapped_column(String(32), default="FREE_TRADER")
-    subscription_tier: Mapped[str] = mapped_column(String(32), default="FREE")
+    wallet_address: Mapped[str] = mapped_column(String(42), unique=True, nullable=False)  # 0x...
+    role: Mapped[str] = mapped_column(String(32), default="TRADER")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    # KYC / compliance (Phase 3)
-    full_name: Mapped[str | None] = mapped_column(String(256))
-    pan_number: Mapped[str | None] = mapped_column(String(10))  # Indian PAN
-    kyc_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    ai_disclosure_accepted: Mapped[bool] = mapped_column(Boolean, default=False)
-    consent_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Display name (optional)
+    display_name: Mapped[str | None] = mapped_column(String(256))
 
     # Risk preferences
     risk_tolerance: Mapped[str] = mapped_column(String(32), default="MODERATE")
@@ -87,7 +80,7 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Relationships
-    broker_accounts: Mapped[list[BrokerAccount]] = relationship(
+    wallet_connections: Mapped[list[WalletConnection]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
     trades: Mapped[list[Trade]] = relationship(
@@ -98,22 +91,23 @@ class User(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<User {self.email} role={self.role}>"
+        return f"<User {self.wallet_address} role={self.role}>"
 
 
 # ── Broker Accounts ──────────────────────────────────────────────────────────
 
 
-class BrokerAccount(Base):
-    """Linked broker account (Upstox, Zerodha, etc).
+class WalletConnection(Base):
+    """User's connected exchange sub-account.
 
-    Stores encrypted tokens — one row per user per broker.
+    Tracks API Wallet authorization for per-user managed trading.
+    Non-custodial — we never hold user funds.
     """
 
-    __tablename__ = "broker_accounts"
+    __tablename__ = "wallet_connections"
     __table_args__ = (
-        UniqueConstraint("user_id", "broker_type", name="uq_user_broker"),
-        Index("ix_broker_user_type", "user_id", "broker_type"),
+        UniqueConstraint("user_id", "exchange_type", name="uq_user_exchange"),
+        Index("ix_wallet_user_exchange", "user_id", "exchange_type"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -124,33 +118,24 @@ class BrokerAccount(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
-    broker_type: Mapped[str] = mapped_column(String(32), nullable=False)  # UPSTOX, ZERODHA
-    broker_user_id: Mapped[str] = mapped_column(String(64), default="")
+    exchange_type: Mapped[str] = mapped_column(String(32), nullable=False)  # HYPERLIQUID, DYDX
+    sub_account_address: Mapped[str] = mapped_column(String(42), default="")  # User's sub-account
 
-    # User-provided API credentials
-    api_key: Mapped[str | None] = mapped_column(String(256), default="")
-    api_secret: Mapped[str | None] = mapped_column(Text, default="")
-    redirect_uri: Mapped[str | None] = mapped_column(String(256), default="")
-
-    # Tokens (encrypted at rest in production via Phase 3)
-    access_token: Mapped[str] = mapped_column(Text, default="")
-    refresh_token: Mapped[str] = mapped_column(Text, default="")
-    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-    # Allowed exchanges
-    exchanges: Mapped[dict | None] = mapped_column(JSONB)
+    # Authorization status
+    is_authorized: Mapped[bool] = mapped_column(Boolean, default=False)
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     connected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    last_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Relationship
-    user: Mapped[User] = relationship(back_populates="broker_accounts")
+    user: Mapped[User] = relationship(back_populates="wallet_connections")
 
     def __repr__(self) -> str:
-        return f"<BrokerAccount user={self.user_id} broker={self.broker_type}>"
+        return f"<WalletConnection user={self.user_id} exchange={self.exchange_type}>"
 
 
 # ── Trades ───────────────────────────────────────────────────────────────────
@@ -159,8 +144,8 @@ class BrokerAccount(Base):
 class Trade(Base):
     """Executed trade record — full lifecycle from signal to fill.
 
-    Stores both the AI reasoning and the execution details for
-    SEBI 5-year audit trail compliance.
+    Includes perpetual-specific fields: mark_price, funding_accrued,
+    liquidation_price, and leverage.
     """
 
     __tablename__ = "trades"
@@ -187,28 +172,34 @@ class Trade(Base):
     # Prices
     entry_price: Mapped[float] = mapped_column(Numeric(18, 6), nullable=False)
     exit_price: Mapped[float | None] = mapped_column(Numeric(18, 6))
+    mark_price: Mapped[float | None] = mapped_column(Numeric(18, 6))  # Exchange mark price at entry
     stop_loss: Mapped[float | None] = mapped_column(Numeric(18, 6))
     target: Mapped[float | None] = mapped_column(Numeric(18, 6))
+
+    # Perpetual-specific
+    leverage: Mapped[int] = mapped_column(Integer, default=1)
+    liquidation_price: Mapped[float | None] = mapped_column(Numeric(18, 6))
+    funding_accrued: Mapped[float] = mapped_column(Numeric(18, 6), default=0.0)  # Total funding paid/received
+    margin_type: Mapped[str] = mapped_column(String(16), default="ISOLATED")  # ISOLATED or CROSS
 
     # P&L
     pnl: Mapped[float | None] = mapped_column(Numeric(18, 6))
     pnl_pct: Mapped[float | None] = mapped_column(Numeric(10, 6))
 
     # Execution
-    broker_type: Mapped[str] = mapped_column(String(32), default="")
-    broker_order_id: Mapped[str] = mapped_column(String(64), default="")
+    exchange_type: Mapped[str] = mapped_column(String(32), default="")  # HYPERLIQUID, DYDX
     exchange_order_id: Mapped[str] = mapped_column(String(64), default="")
+    on_chain_tx_hash: Mapped[str] = mapped_column(String(66), default="")  # 0x... transaction hash
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     slippage_pct: Mapped[float] = mapped_column(Numeric(10, 6), default=0.0)
 
-    # Strategy + SEBI Algo ID
+    # Strategy
     strategy_id: Mapped[str] = mapped_column(String(64), default="")
     strategy_type: Mapped[str] = mapped_column(String(32), default="")
-    algo_id: Mapped[str] = mapped_column(String(32), default="")  # Exchange-assigned algo ID
     signal_strength: Mapped[float] = mapped_column(Float, default=0.0)
     signal_confidence: Mapped[float] = mapped_column(Float, default=0.0)
 
-    # AI reasoning (for SEBI audit compliance)
+    # AI reasoning
     ai_reasoning: Mapped[str] = mapped_column(Text, default="")
     ai_model_used: Mapped[str] = mapped_column(String(128), default="")
 
@@ -233,10 +224,10 @@ class Trade(Base):
 
 
 class AIDecisionLog(Base):
-    """Every AI/LLM decision recorded for SEBI 5-year audit trail.
+    """Every AI/LLM decision recorded for audit trail.
 
     Captures the full reasoning chain: prompt → response → action taken.
-    This is the primary compliance artifact for algorithmic trading.
+    On-chain tx hash links to Hyperliquid for independent verification.
     """
 
     __tablename__ = "ai_decision_log"
@@ -293,10 +284,9 @@ class AIDecisionLog(Base):
 
 
 class AuditTrail(Base):
-    """Generic audit trail for any user action (SEBI requirement).
+    """Generic audit trail for user actions.
 
     Captures who did what, when, from where.
-    Retained for 5 years minimum per SEBI guidelines.
     """
 
     __tablename__ = "audit_trail"
@@ -314,8 +304,7 @@ class AuditTrail(Base):
         nullable=False,
     )
     action: Mapped[str] = mapped_column(String(64), nullable=False)
-    # e.g. "LOGIN", "REGISTER", "TRADE_PLACED", "SETTINGS_CHANGED",
-    #      "BROKER_CONNECTED", "KYC_VERIFIED", "CONSENT_GIVEN"
+    # e.g. "LOGIN", "WALLET_CONNECTED", "TRADE_PLACED", "SETTINGS_CHANGED"
 
     resource_type: Mapped[str] = mapped_column(String(64), default="")
     resource_id: Mapped[str] = mapped_column(String(128), default="")
@@ -338,7 +327,7 @@ class AuditTrail(Base):
 class PerformanceSnapshot(Base):
     """Daily performance snapshot per user — P&L, equity, drawdown.
 
-    Used for analytics dashboard and SEBI performance reporting.
+    Used for analytics dashboard and investor reporting.
     """
 
     __tablename__ = "performance_snapshots"

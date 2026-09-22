@@ -33,7 +33,7 @@ async def get_broker(
     token_store: TokenStore = Depends(get_token_store)
 ) -> BrokerAdapter:
     try:
-        adapter = get_broker_adapter(user_id, broker_type, token_store)
+        adapter = get_broker_adapter(user_id, broker_type)
         await adapter.connect()
         return adapter
     except  ValueError as e:

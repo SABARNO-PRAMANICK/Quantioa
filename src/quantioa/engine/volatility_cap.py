@@ -11,7 +11,7 @@ Cap formula (linear interpolation):
     Between them: linearly interpolated between [10, 50]
 
 The cap is checked by the PM trade gate before execution. Resets at
-midnight IST automatically.
+midnight UTC automatically.
 """
 
 from __future__ import annotations
@@ -33,11 +33,11 @@ class VolatilityCapEnforcer:
 
         # Before executing a trade:
         atr_pct = (atr / close) * 100
-        if cap.is_allowed("RELIANCE", atr_pct):
+        if cap.is_allowed("ETH/USDC:USDC", atr_pct):
             # Execute trade
-            cap.record_trade("RELIANCE")
+            cap.record_trade("ETH/USDC:USDC")
         else:
-            logger.info("Daily cap reached for RELIANCE")
+            logger.info("Daily cap reached for ETH/USDC:USDC")
     """
 
     def __init__(self) -> None:
@@ -51,7 +51,7 @@ class VolatilityCapEnforcer:
         """Return True if another trade for ``symbol`` is within the daily cap.
 
         Args:
-            symbol: NSE/BSE symbol string.
+            symbol: Trading pair symbol string.
             atr_pct: Current ATR as a percentage of close price (ATR/close*100).
 
         Returns:
@@ -112,8 +112,8 @@ class VolatilityCapEnforcer:
         return int(low_cap + ratio * (high_cap - low_cap))
 
     def _auto_reset(self) -> None:
-        """Reset daily counts at midnight (IST) for a new trading session."""
-        today = time.strftime("%Y-%m-%d")
+        """Reset daily counts at midnight (UTC) for a new trading session."""
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         if today != self._reset_date:
             self._reset_date = today
             self._daily_counts.clear()

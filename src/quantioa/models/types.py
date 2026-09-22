@@ -75,7 +75,7 @@ class OrderBookSnapshot:
 
 @dataclass
 class Order:
-    """Order to be placed with a broker."""
+    """Order to be placed with an exchange."""
 
     symbol: str
     side: TradeSide
@@ -84,12 +84,11 @@ class Order:
     price: float | None = None  # Required for LIMIT orders
     stop_loss: float | None = None
     target: float | None = None
-    product: ProductType = ProductType.INTRADAY
+    product: ProductType = ProductType.ISOLATED_MARGIN
     validity: OrderValidity = OrderValidity.DAY
     trigger_price: float = 0.0  # For SL / SL-M orders
+    leverage: int = 1  # Perpetual leverage
     tag: str = "quantioa"  # Order tag for tracking
-    is_amo: bool = False  # After Market Order
-    slice: bool = False  # Auto-slice large orders
 
 
 @dataclass
@@ -112,7 +111,7 @@ class OrderResponse:
 
 @dataclass
 class Position:
-    """A currently held position."""
+    """A currently held perpetual position."""
 
     id: str
     symbol: str
@@ -125,6 +124,10 @@ class Position:
     entry_time: float = 0.0
     status: PositionStatus = PositionStatus.OPEN
     strategy_id: str = ""
+    leverage: int = 1
+    liquidation_price: float | None = None
+    margin_type: str = "ISOLATED"  # ISOLATED or CROSS
+    funding_accrued: float = 0.0  # Total funding paid/received
 
     @property
     def unrealized_pnl(self) -> float:
@@ -137,6 +140,13 @@ class Position:
             return 0.0
         multiplier = 1.0 if self.side == TradeSide.LONG else -1.0
         return multiplier * (self.current_price - self.entry_price) / self.entry_price * 100
+
+    @property
+    def liquidation_distance_pct(self) -> float | None:
+        """Distance from current price to liquidation price as percentage."""
+        if self.liquidation_price is None or self.current_price == 0:
+            return None
+        return abs(self.current_price - self.liquidation_price) / self.current_price * 100
 
 
 @dataclass

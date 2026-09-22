@@ -47,7 +47,7 @@ class DataFeedCircuitBreaker:
 
     Usage::
 
-        breaker = DataFeedCircuitBreaker(redis_client, "upstox")
+        breaker = DataFeedCircuitBreaker(redis_client, "hyperliquid")
 
         # In the WebSocket receive loop:
         try:
@@ -65,7 +65,7 @@ class DataFeedCircuitBreaker:
     def __init__(
         self,
         redis_client: aioredis.Redis,
-        broker_name: str = "upstox",
+        broker_name: str = "hyperliquid",
         fail_max: int | None = None,
         timeout_seconds: int | None = None,
     ) -> None:
@@ -86,14 +86,14 @@ class DataFeedCircuitBreaker:
 
     async def get_state(self) -> str:
         """Return the current circuit breaker state from Redis."""
-        state = await self._redis.hget(self._key, "state")
+        state = await self._redis.hget(self._key, "state") # type: ignore
         return _to_str(state) if state else STATE_CLOSED
 
     async def is_call_permitted(self) -> bool:
         """Return True if trading / reconnection is currently allowed.
 
         Called before every loop iteration in the swarm orchestrator and
-        before every WebSocket reconnect attempt in upstox_ws.py.
+        before every WebSocket reconnect attempt.
         """
         state = await self.get_state()
 
@@ -102,13 +102,13 @@ class DataFeedCircuitBreaker:
 
         if state == STATE_OPEN:
             # Check if the OPEN timeout has elapsed → transition to HALF_OPEN
-            raw = await self._redis.hget(self._key, "opened_at")
+            raw = await self._redis.hget(self._key, "opened_at") # type: ignore
             opened_at = float(_to_str(raw)) if raw else 0.0
             elapsed = time.time() - opened_at
 
             if elapsed >= self._timeout:
                 # Only one test connection allowed in HALF_OPEN
-                test_sent = await self._redis.hget(self._key, "test_sent")
+                test_sent = await self._redis.hget(self._key, "test_sent") # type: ignore
                 if test_sent and _to_str(test_sent) == "1":
                     return False  # Already waiting for test result
                 await self._redis.hmset(  # type: ignore[attr-defined]
@@ -125,7 +125,7 @@ class DataFeedCircuitBreaker:
 
         if state == STATE_HALF_OPEN:
             # Allow only one test; mark it sent so subsequent calls are blocked
-            test_sent = await self._redis.hget(self._key, "test_sent")
+            test_sent = await self._redis.hget(self._key, "test_sent") # type: ignore
             if test_sent and _to_str(test_sent) == "1":
                 return False
             return True
@@ -148,7 +148,7 @@ class DataFeedCircuitBreaker:
             logger.info("CircuitBreaker[%s]: HALF_OPEN → CLOSED (test succeeded)", self._key)
         elif state == STATE_CLOSED:
             # Just reset the failure counter (no state change needed)
-            await self._redis.hset(self._key, "failures", 0)
+            await self._redis.hset(self._key, "failures", "0") # type: ignore
 
     async def record_failure(self) -> None:
         """Call after a WebSocket error, timeout, or connection drop.
@@ -175,7 +175,7 @@ class DataFeedCircuitBreaker:
             return
 
         # Increment failure count atomically
-        new_count = int(await self._redis.hincrby(self._key, "failures", 1))
+        new_count = int(await self._redis.hincrby(self._key, "failures", 1)) # type: ignore
 
         if new_count >= self._fail_max:
             await self._redis.hmset(  # type: ignore[attr-defined]
@@ -203,5 +203,5 @@ class DataFeedCircuitBreaker:
 
     async def get_diagnostics(self) -> dict:
         """Return the full Redis hash as a diagnostic dict."""
-        raw = await self._redis.hgetall(self._key)
+        raw = await self._redis.hgetall(self._key) # type: ignore
         return {_to_str(k): _to_str(v) for k, v in raw.items()}

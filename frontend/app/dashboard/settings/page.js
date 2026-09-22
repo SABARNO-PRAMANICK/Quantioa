@@ -9,8 +9,8 @@ import { api } from "../../lib/api";
 export default function SettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [brokers, setBrokers] = useState({
-    upstox: { connected: false },
-    zerodha: { connected: false }
+    hyperliquid_mainnet: { connected: false },
+    hyperliquid_testnet: { connected: false }
   });
 
   const [toastMessage, setToastMessage] = useState("");
@@ -52,8 +52,8 @@ export default function SettingsPage() {
         const statuses = await api.get("/auth/broker/status");
         if (statuses) {
           setBrokers({
-            upstox: statuses.upstox || { connected: false },
-            zerodha: statuses.zerodha || { connected: false }
+            hyperliquid_mainnet: statuses.hyperliquid_mainnet || { connected: false },
+            hyperliquid_testnet: statuses.hyperliquid_testnet || { connected: false }
           });
         }
       } catch (err) {
@@ -191,7 +191,7 @@ export default function SettingsPage() {
                     required 
                     value={apiCreds.redirect_uri}
                     onChange={(e) => setApiCreds({...apiCreds, redirect_uri: e.target.value})}
-                    placeholder="e.g. https://api.quantioa.com/auth/oauth/upstox/callback"
+                    placeholder="e.g. 0xYourWalletAddress"
                   />
                   <small style={{display: 'block', marginTop: '4px', color: '#9CA3AF', fontSize: '12px'}}>
                     Ensure this exactly matches the Redirect URI in your broker developer dashboard.
@@ -217,17 +217,17 @@ export default function SettingsPage() {
         Manage your authenticated sessions for Live Capital Deployment. The AI Engine automatically scales order sizes based on the connected broker&apos;s available margins.
       </p>
 
-      {/* Upstox Card */}
+      {/* Hyperliquid Mainnet Card */}
       <div className={styles.card}>
         <div className={styles.cardLeft}>
           <div className={styles.brokerIcon}>
             <Activity size={24} />
           </div>
           <div className={styles.brokerInfo}>
-            <h3>Upstox API v3</h3>
-            <p>High-frequency historical data & sub-millisecond execution routing.</p>
+            <h3>Hyperliquid Mainnet</h3>
+            <p>L1 AppChain for high-frequency crypto perpetuals execution.</p>
             <div style={{ marginTop: '8px' }}>
-              {brokers.upstox.connected ? (
+              {brokers.hyperliquid_mainnet.connected ? (
                 <span className={`${styles.statusBadge} ${styles.statusConnected}`}>
                   <CheckCircle size={12} /> Connected
                 </span>
@@ -240,29 +240,29 @@ export default function SettingsPage() {
           </div>
         </div>
         <div className={styles.cardRight}>
-          {brokers.upstox.connected ? (
-            <button className={styles.disconnectBtn} onClick={() => handleDisconnect("upstox")}>
+          {brokers.hyperliquid_mainnet.connected ? (
+            <button className={styles.disconnectBtn} onClick={() => handleDisconnect("hyperliquid_mainnet")}>
               <Unlink size={16} style={{ marginRight: '6px' }} /> Disconnect
             </button>
           ) : (
-            <button className={styles.connectBtn} onClick={() => handleConnectClick("upstox")}>
-              <Link2 size={16} /> Authorize Broker
+            <button className={styles.connectBtn} onClick={() => handleConnectClick("hyperliquid_mainnet")}>
+              <Link2 size={16} /> Connect Wallet
             </button>
           )}
         </div>
       </div>
 
-      {/* Zerodha Card */}
+      {/* Hyperliquid Testnet Card */}
       <div className={styles.card}>
         <div className={styles.cardLeft}>
           <div className={styles.brokerIcon}>
             <Shield size={24} />
           </div>
           <div className={styles.brokerInfo}>
-            <h3>Zerodha Kite Connect</h3>
-            <p>Industry-standard reliable order placement and margin reporting.</p>
+            <h3>Hyperliquid Testnet</h3>
+            <p>Simulated L1 environment for forward-testing and vault validation.</p>
             <div style={{ marginTop: '8px' }}>
-              {brokers.zerodha.connected ? (
+              {brokers.hyperliquid_testnet.connected ? (
                 <span className={`${styles.statusBadge} ${styles.statusConnected}`}>
                   <CheckCircle size={12} /> Connected
                 </span>
@@ -275,13 +275,13 @@ export default function SettingsPage() {
           </div>
         </div>
         <div className={styles.cardRight}>
-          {brokers.zerodha.connected ? (
-            <button className={styles.disconnectBtn} onClick={() => handleDisconnect("zerodha")}>
+          {brokers.hyperliquid_testnet.connected ? (
+            <button className={styles.disconnectBtn} onClick={() => handleDisconnect("hyperliquid_testnet")}>
               <Unlink size={16} style={{ marginRight: '6px' }} /> Disconnect
             </button>
           ) : (
-            <button className={styles.connectBtn} onClick={() => handleConnectClick("zerodha")}>
-              <Link2 size={16} /> Authorize Broker
+            <button className={styles.connectBtn} onClick={() => handleConnectClick("hyperliquid_testnet")}>
+              <Link2 size={16} /> Connect Wallet
             </button>
           )}
         </div>

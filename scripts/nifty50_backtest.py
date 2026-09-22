@@ -114,7 +114,7 @@ async def main():
             "start_date": "2024-01-01",  # These will be dynamically overridden by runner
             "end_date": "2024-01-07",
             "initial_capital": 10000000.0,
-            "commission_model": "india_equity",
+            "commission_model": "hyperliquid",
             "slippage_model": "realistic",
         },
     }

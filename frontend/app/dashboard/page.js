@@ -6,6 +6,7 @@ import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 
 import { api } from '../lib/api';
+import { getToken } from '../lib/auth';
 
 // ── Error Boundary for individual widgets ────────────────────────────────────
 class WidgetErrorBoundary extends React.Component {
@@ -98,6 +99,24 @@ export default function DashboardPage() {
     api.get('/risk/portfolio-metrics')
       .then(setMetrics)
       .catch((err) => console.error('Failed to fetch metrics', err));
+      
+    // Connect to Live Gateway
+    const token = getToken();
+    const ws = new WebSocket(`ws://localhost:8000/api/v1/gateway/ws/dashboard?token=${token}`);
+    
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === 'dashboard_update') {
+          // You can use data.prices and data.activeSymbols to update live charts
+          console.log("Live Dashboard Update received:", data);
+        }
+      } catch (err) {
+        console.error("WS parse error", err);
+      }
+    };
+    
+    return () => ws.close();
   }, []);
 
   // Default Grid Layout
@@ -127,7 +146,7 @@ export default function DashboardPage() {
           <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
             Institutional Dashboard
           </h1>
-          <p className="text-slate-400 mt-1">NIFTY50 Volatility Arbitrage v2</p>
+          <p className="text-slate-400 mt-1">Crypto Volatility Arbitrage v2</p>
         </div>
         <div className="flex gap-4">
           <button className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-sm font-medium transition-colors">
@@ -175,7 +194,7 @@ export default function DashboardPage() {
               <h3 className="text-slate-400 text-sm font-medium mb-4">Historical Replay & Traversal</h3>
               <div className="h-[calc(100%-2rem)] w-full">
                 <WidgetErrorBoundary fallbackLabel="Bar Replay unavailable">
-                  <BarReplay symbol="NIFTY50" />
+                  <BarReplay symbol="BTC/USDT" />
                 </WidgetErrorBoundary>
               </div>
             </div>

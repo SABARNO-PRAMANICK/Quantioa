@@ -53,6 +53,13 @@ class HistoricalDataSource(DataSource):
         """Load and validate the data file."""
         if self.file_path.endswith(".parquet"):
             df = pd.read_parquet(self.file_path)
+        elif self.file_path.endswith(".json"):
+            import json
+            with open(self.file_path, "r") as f:
+                raw_data = json.load(f)
+            df = pd.DataFrame(raw_data, columns=["timestamp_ms", "open", "high", "low", "close", "volume"])
+            df["_ts_epoch"] = df["timestamp_ms"] / 1000.0
+            self.timestamp_col = "_ts_epoch" # override for json
         else:
             df = pd.read_csv(self.file_path)
 
@@ -73,7 +80,10 @@ class HistoricalDataSource(DataSource):
 
         # Parse timestamp
         ts_col = self.timestamp_col.lower()
-        if ts_col in df.columns:
+        if self.file_path.endswith(".json"):
+            df["timestamp_dt"] = pd.to_datetime(df["_ts_epoch"], unit="s", utc=True)
+            ts_col = "timestamp_dt"
+        elif ts_col in df.columns:
             df[ts_col] = pd.to_datetime(df[ts_col], format=self.date_format, utc=True)
             df = df.sort_values(ts_col).reset_index(drop=True)
             df["_ts_epoch"] = (df[ts_col] - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds()
@@ -99,7 +109,7 @@ class HistoricalDataSource(DataSource):
                     "close":  "last",
                     "volume": "sum",
                 })
-                .dropna(subset=["close"])  # drop empty bars (gaps / non-trading)
+                .dropna(subset=["close"])  # type: ignore
                 .reset_index()
             )
             df.rename(columns={ts_col: ts_col}, inplace=True)  # keep name
@@ -113,7 +123,7 @@ class HistoricalDataSource(DataSource):
         if self.start_date and "_ts_epoch" in df.columns:
             start_dt = pd.to_datetime(self.start_date, utc=True)
             start_epoch = (start_dt - pd.Timestamp("1970-01-01", tz="UTC")).total_seconds()
-            df = df[df["_ts_epoch"] >= start_epoch]
+            df = df[df["_ts_epoch"] >= start_epoch] # type: ignore
             
         if self.end_date and "_ts_epoch" in df.columns:
             end_dt = pd.to_datetime(self.end_date, utc=True)
@@ -121,18 +131,18 @@ class HistoricalDataSource(DataSource):
             if " " not in self.end_date and "T" not in self.end_date:
                 end_dt += pd.Timedelta(days=1, seconds=-1)
             end_epoch = (end_dt - pd.Timestamp("1970-01-01", tz="UTC")).total_seconds()
-            df = df[df["_ts_epoch"] <= end_epoch]
+            df = df[df["_ts_epoch"] <= end_epoch] # type: ignore
 
         logger.info(
             "Loaded %d rows from %s for %s", len(df), self.file_path, self.symbol
         )
-        return df
+        return df # type: ignore
 
     def get_first_price(self) -> float:
         """Return the first closing price in the dataset.
 
         Used by the backtest engine to auto-calibrate position quantity to
-        the actual instrument price — whether that is a ₹65 ETF, a ₹22,000
+        the actual instrument price — whether that is a $65 token, a $22,000
         NIFTY futures contract, or any other instrument. Reads from the
         internal DataFrame directly without consuming the async generator.
         """
@@ -149,14 +159,14 @@ class HistoricalDataSource(DataSource):
             self._df = self._load()
 
         for _, row in self._df.iterrows():
-            raw_vol = float(row.get("volume", 0.0))
+            raw_vol = float(row.get("volume", 0.0)) # type: ignore
             yield MarketEvent(
                 symbol=self.symbol,
-                timestamp=float(row["_ts_epoch"]),
-                open=float(row["open"]),
-                high=float(row["high"]),
-                low=float(row["low"]),
-                close=float(row["close"]),
+                timestamp=float(row["_ts_epoch"]), # type: ignore
+                open=float(row["open"]), # type: ignore
+                high=float(row["high"]), # type: ignore
+                low=float(row["low"]), # type: ignore
+                close=float(row["close"]), # type: ignore
                 volume=raw_vol if raw_vol > 0 else 1.0,
                 is_historical=True,
             )

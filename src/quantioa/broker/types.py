@@ -10,17 +10,15 @@ from dataclasses import dataclass, field
 
 @dataclass
 class TokenPair:
-    """Access + refresh token with expiry metadata and user profile.
-    
-    Shared between Upstox and Zerodha adapters.
+    """Access token with expiry metadata.
+
+    Used for exchange API authentication.
     """
 
     access_token: str
     token_type: str = "Bearer"
     expires_at: float = 0.0  # Unix timestamp
     refresh_token: str = ""
-    extended_token: str = ""  # Upstox specific
-    public_token: str = ""    # Zerodha specific
     user_id: str = ""
     exchanges: list[str] = field(default_factory=list)
     products: list[str] = field(default_factory=list)

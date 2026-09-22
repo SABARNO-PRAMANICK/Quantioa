@@ -33,7 +33,7 @@ class FastPathRiskGuard:
     def register_position(self, symbol: str, side: str, stop_loss: float, quantity: int) -> None:
         """Register a new position that requires sub-10ms fast path protection."""
         self._active_guards[symbol] = (side, stop_loss, quantity)
-        logger.info("[FastPath] Registered guard for %s: %s Stop @ ₹%.2f", symbol, side, stop_loss)
+        logger.info("[FastPath] Registered guard for %s: %s Stop @ $%.2f", symbol, side, stop_loss)
 
     def remove_position(self, symbol: str) -> None:
         """Remove a position from fast path protection."""
@@ -56,7 +56,7 @@ class FastPathRiskGuard:
             triggered = True
 
         if triggered:
-            logger.warning("[FastPath] EXTREME ALERT! STOP LOSS HIT FOR %s @ ₹%.2f", tick.symbol, tick.close)
+            logger.warning("[FastPath] EXTREME ALERT! STOP LOSS HIT FOR %s @ $%.2f", tick.symbol, tick.close)
             # Remove immediately so we don't trigger again on the next nanosecond
             self.remove_position(tick.symbol)
             # Fire and forget the HTTP call to broker
@@ -77,7 +77,7 @@ class FastPathRiskGuard:
         }
         
         headers = {
-            "broker_type": "UPSTOX",
+            "broker_type": "HYPERLIQUID",
             "user_id": "system_user"
         }
         

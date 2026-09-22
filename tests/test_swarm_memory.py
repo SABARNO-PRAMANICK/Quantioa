@@ -202,7 +202,7 @@ class TestFormatForPrompt:
 
         assert "### Prior Trade History" in result
         assert "RELIANCE" in result
-        assert "₹+1250" in result
+        assert "$+1250" in result
 
     def test_returns_fallback_when_empty(self, memory):
         result = memory.format_for_prompt([])

@@ -22,7 +22,7 @@ const sampleData = [
   { time: '2023-12-15', open: 22320, high: 22380, low: 22280, close: 22350 },
 ];
 
-export default function BarReplay({ symbol = "NIFTY50" }) {
+export default function BarReplay({ symbol = "BTC/USDT" }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [speed, setSpeed] = useState(1);

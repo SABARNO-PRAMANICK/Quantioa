@@ -63,9 +63,9 @@ class SwarmOrchestrator:
 
         orch = SwarmOrchestrator(
             redis_url="redis://localhost:6379/0",
-            ws_client=upstox_ws_client,
-            user_id="user_abc",
-            symbols=["RELIANCE", "TCS", "INFY", "HDFC", "ICICIBANK"],
+            ws_client=crypto_adapter,
+            user_id="0xabc...",
+            symbols=["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"],
             broker_executor=my_broker_executor,
         )
         await orch.start()
@@ -189,12 +189,10 @@ class SwarmOrchestrator:
                     logger.warning("SwarmOrchestrator: heartbeat skipped — circuit breaker OPEN")
                     continue
 
-                # Only run during market hours
-                if not self._is_market_hours():
-                    logger.debug("SwarmOrchestrator: heartbeat skipped — outside market hours")
-                    continue
+                # Crypto trades 24/7 — no market hours check needed
 
                 # Fetch top-N volatile symbols from Redis leaderboard
+                assert self._tick_buffer is not None
                 top_symbols = await self._tick_buffer.get_top_volatile_symbols(
                     n=settings.swarm_heartbeat_top_n
                 )
@@ -249,6 +247,8 @@ class SwarmOrchestrator:
                     continue
 
                 try:
+                    assert self._redis is not None
+                    assert self._memory is not None
                     proposal = await execute_deep_dive(
                         task=task,
                         worker_id=worker_id,
@@ -329,8 +329,8 @@ class SwarmOrchestrator:
                         # Store trade memory in Mem0
                         if self._memory:
                             summary = (
-                                f"{proposal.action} {proposal.symbol} at ₹{proposal.entry_price:.2f}. "
-                                f"Stop: ₹{proposal.stop_loss:.2f}, Target: ₹{proposal.take_profit:.2f}. "
+                                f"{proposal.action} {proposal.symbol} at ${proposal.entry_price:.2f}. "
+                                f"Stop: ${proposal.stop_loss:.2f}, Target: ${proposal.take_profit:.2f}. "
                                 f"Confidence: {proposal.confidence:.2f}. "
                                 f"Reasoning: {proposal.reasoning}"
                             )
@@ -342,7 +342,7 @@ class SwarmOrchestrator:
                             )
 
                         logger.info(
-                            "PM gate: EXECUTED %s %s @ ₹%.2f (total_today=%d)",
+                            "PM gate: EXECUTED %s %s @ $%.2f (total_today=%d)",
                             proposal.action, proposal.symbol, proposal.entry_price,
                             self._total_executed,
                         )
@@ -403,12 +403,9 @@ class SwarmOrchestrator:
     # ── Loop 5: Nightly Consolidation ──────────────────────────────────────
 
     async def _consolidation_loop(self) -> None:
-        """Run nightly_consolidation once after market close (16:00 IST)."""
+        """Run memory consolidation once every 24 hours (UTC midnight)."""
         logger.info("SwarmOrchestrator: consolidation loop started")
         consolidated_today = False
-
-        from zoneinfo import ZoneInfo
-        tz_ist = ZoneInfo("Asia/Kolkata")
 
         while self._running:
             try:
@@ -416,23 +413,20 @@ class SwarmOrchestrator:
                 if not self._running:
                     break
 
-                now_ist = datetime.now(tz=tz_ist)
+                now_utc = datetime.now(tz=timezone.utc)
 
-                # Reset flag at midnight
-                if now_ist.hour == 0:
+                # Reset flag at midnight UTC
+                if now_utc.hour == 0 and now_utc.minute < 5:
+                    if not consolidated_today and self._memory:
+                        try:
+                            logger.info("SwarmOrchestrator: triggering daily memory consolidation...")
+                            stats = await self._memory.nightly_consolidation(self._user_id)
+                            logger.info("SwarmOrchestrator: consolidation complete: %s", stats)
+                            consolidated_today = True
+                        except Exception as exc:  # noqa: BLE001
+                            logger.error("SwarmOrchestrator: consolidation failed: %s", exc)
+                elif now_utc.hour == 1:
                     consolidated_today = False
-
-                # Run at 16:00 to 16:05
-                is_post_close = now_ist.hour == 16 and now_ist.minute < 5
-
-                if is_post_close and not consolidated_today and self._memory:
-                    try:
-                        logger.info("SwarmOrchestrator: triggering nightly memory consolidation...")
-                        stats = await self._memory.nightly_consolidation(self._user_id)
-                        logger.info("SwarmOrchestrator: Nightly consolidation complete: %s", stats)
-                        consolidated_today = True
-                    except Exception as exc:  # noqa: BLE001
-                        logger.error("SwarmOrchestrator: Nightly consolidation failed: %s", exc)
 
             except asyncio.CancelledError:
                 break
@@ -443,22 +437,8 @@ class SwarmOrchestrator:
     # ── Helpers ────────────────────────────────────────────────────────────
 
     def _is_market_hours(self) -> bool:
-        """Check if the current time is within NSE market hours (IST)."""
-        now = datetime.now(tz=timezone.utc).astimezone()
-        # Parse "HH:MM" settings
-        open_h, open_m = map(int, settings.swarm_market_open_time.split(":"))
-        close_h, close_m = map(int, settings.swarm_market_close_time.split(":"))
-
-        # Convert to IST (UTC+5:30)
-        from zoneinfo import ZoneInfo
-        ist = ZoneInfo("Asia/Kolkata")
-        now_ist = datetime.now(tz=ist)
-
-        market_open = now_ist.replace(hour=open_h, minute=open_m, second=0, microsecond=0)
-        market_close = now_ist.replace(hour=close_h, minute=close_m, second=0, microsecond=0)
-        is_weekday = now_ist.weekday() < 5  # Mon–Fri
-
-        return is_weekday and market_open <= now_ist <= market_close
+        """Crypto markets trade 24/7 — always returns True."""
+        return True
 
     async def _get_current_atr_pct(self, symbol: str) -> float:
         """Fetch the latest ATR% for a symbol from Redis for volatility cap."""

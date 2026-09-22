@@ -6,7 +6,7 @@ It NEVER calls Perplexity — only reads from Redis/memory cache.
 
 Usage:
     reader = SentimentReader(cache)
-    sentiment = await reader.get_sentiment("NIFTY50")
+    sentiment = await reader.get_sentiment("BTC/USDC:USDC")
     # → {"score": 0.3, "summary": "...", "stale": False}
 """
 
@@ -25,11 +25,11 @@ STALE_THRESHOLD = 8 * 60 * 60  # 8 hours
 
 @dataclass(slots=True)
 class SentimentFactors:
-    domestic_macro: float = 0.0
-    global_cues: float = 0.0
-    sector_specific: float = 0.0
-    institutional_flows: float = 0.0
-    technical_context: float = 0.0
+    on_chain_flows: float = 0.0
+    global_macro: float = 0.0
+    regulatory: float = 0.0
+    defi_ecosystem: float = 0.0
+    derivatives_positioning: float = 0.0
 
     @classmethod
     def neutral(cls) -> SentimentFactors:
@@ -40,11 +40,11 @@ class SentimentFactors:
         if not d:
             return cls.neutral()
         return cls(
-            domestic_macro=float(d.get("domestic_macro", {}).get("score", 0.0)),
-            global_cues=float(d.get("global_cues", {}).get("score", 0.0)),
-            sector_specific=float(d.get("sector_specific", {}).get("score", 0.0)),
-            institutional_flows=float(d.get("institutional_flows", {}).get("score", 0.0)),
-            technical_context=float(d.get("technical_context", {}).get("score", 0.0)),
+            on_chain_flows=float(d.get("on_chain_flows", {}).get("score", 0.0)),
+            global_macro=float(d.get("global_macro", {}).get("score", 0.0)),
+            regulatory=float(d.get("regulatory", {}).get("score", 0.0)),
+            defi_ecosystem=float(d.get("defi_ecosystem", {}).get("score", 0.0)),
+            derivatives_positioning=float(d.get("derivatives_positioning", {}).get("score", 0.0)),
         )
 
 

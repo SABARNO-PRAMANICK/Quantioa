@@ -28,13 +28,22 @@ def mock_cache():
 
 @pytest.mark.asyncio
 async def test_sentiment_service_live_integration(mock_cache):
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key or "your_" in api_key or "sk-or-v1" not in api_key:
-        pytest.skip("OPENROUTER_API_KEY not set or invalid")
+    router_url = os.getenv("LLM_ROUTER_URL")
+    if not router_url:
+        pytest.skip("LLM_ROUTER_URL not set (needed for live test)")
+
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.get(f"{router_url}/health")
+            if resp.status_code != 200:
+                pytest.skip(f"Router not healthy: {resp.status_code}")
+    except httpx.RequestError:
+        pytest.skip("Router is unreachable")
 
     service = SentimentService(cache=mock_cache)
     try:
-        success = await service.refresh_symbol("NIFTY50")
+        success = await service.refresh_symbol("BTC/USDC:USDC")
         if not success:
             pytest.skip("Live API call failed (likely 402 Insufficient OpenRouter Credits or Rate Limited)")
         assert success is True
@@ -55,17 +64,6 @@ async def test_sentiment_service_live_integration(mock_cache):
 # ── Mock Parsing ─────────────────────────────────────────────────────────
 
 
-def _mock_llm_response(content: str):
-    """Create a mock completion response mimicking OpenAI SDK structure."""
-    mock_choice = MagicMock()
-    mock_choice.message.content = content
-
-    mock_completion = MagicMock()
-    mock_completion.choices = [mock_choice]
-    mock_completion.usage = MagicMock(prompt_tokens=50, completion_tokens=100)
-    return mock_completion
-
-
 @pytest.mark.asyncio
 async def test_sentiment_parsing_valid_json():
     json_content = '''
@@ -79,11 +77,8 @@ async def test_sentiment_parsing_valid_json():
     }
     '''
 
-    with patch("quantioa.llm.client.AsyncOpenAI") as MockClient:
-        instance = MockClient.return_value
-        instance.chat.completions.create = AsyncMock(
-            return_value=_mock_llm_response(json_content)
-        )
+    with patch("quantioa.services.sentiment.service.sentiment_query", new_callable=AsyncMock) as mock_query:
+        mock_query.return_value = json_content
 
         cache = MagicMock(spec=SentimentCache)
         cache.store = AsyncMock()
@@ -104,11 +99,8 @@ async def test_sentiment_parsing_markdown_fences():
     """JSON wrapped in markdown code fences should still parse."""
     content = '```json\n{"score": 0.5, "confidence": 0.6, "summary": "Neutral"}\n```'
 
-    with patch("quantioa.llm.client.AsyncOpenAI") as MockClient:
-        instance = MockClient.return_value
-        instance.chat.completions.create = AsyncMock(
-            return_value=_mock_llm_response(content)
-        )
+    with patch("quantioa.services.sentiment.service.sentiment_query", new_callable=AsyncMock) as mock_query:
+        mock_query.return_value = content
 
         cache = MagicMock(spec=SentimentCache)
         cache.store = AsyncMock()
@@ -126,11 +118,8 @@ async def test_sentiment_parsing_no_json():
     """Non-JSON response should fail gracefully."""
     content = "I think the market is bullish today."
 
-    with patch("quantioa.llm.client.AsyncOpenAI") as MockClient:
-        instance = MockClient.return_value
-        instance.chat.completions.create = AsyncMock(
-            return_value=_mock_llm_response(content)
-        )
+    with patch("quantioa.services.sentiment.service.sentiment_query", new_callable=AsyncMock) as mock_query:
+        mock_query.return_value = content
 
         cache = MagicMock(spec=SentimentCache)
         cache.store = AsyncMock()

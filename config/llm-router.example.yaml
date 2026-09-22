@@ -1,0 +1,110 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Quantioa LLM Router — Example Manifest
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# This file defines the routing topology: which API keys (by env var name)
+# serve which aliases through which fallback groups.
+#
+# IMPORTANT: This file references env var NAMES, never raw secret values.
+# Actual secrets go in .env.llm-router.local (gitignored) or Docker secrets.
+#
+# Usage:
+#   Set LLM_ROUTER_CONFIG_FILE=config/llm-router.yaml (path to this file)
+#   Or set LLM_ROUTER_CONFIG_JSON='{ ... }' with the JSON equivalent.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Aliases map logical request targets to ordered fallback groups.
+# When a request targets "alpha-generator", the router tries groups in order.
+aliases:
+  alpha-generator:
+    fallback_groups:
+      - gemini-free-pool
+      - openrouter-gemini-pool
+      - openrouter-backup-pool
+
+  worker:
+    fallback_groups:
+      - gemini-free-pool
+      - openrouter-gemini-pool
+
+  pm:
+    fallback_groups:
+      - gemini-free-pool
+      - openrouter-gemini-pool
+
+  sentiment:
+    fallback_groups:
+      - openrouter-sentiment-pool
+
+# Deployment definitions — each is a concrete key/model/provider pair.
+#
+# Fields:
+#   route_id          Unique identifier for this deployment
+#   alias_group       Which fallback group this deployment belongs to
+#   provider          Provider type (gemini, openrouter)
+#   model             LiteLLM model string (with provider prefix)
+#   api_key_env       Name of the env var holding the API key
+#   priority          Lower = preferred (tried first within a group)
+#   quota_scope       Routes sharing a scope share cooldown on 429
+#                     Default: route_id (separate pool)
+#   max_concurrency   Max simultaneous leases for this route
+#   enabled           Set to false to disable without removing
+#   capabilities      Optional feature flags
+deployments:
+  - route_id: gemini-01-flash-lite
+    alias_group: gemini-free-pool
+    provider: gemini
+    model: gemini/gemini-3.8-flash
+    api_key_env: GEMINI_API_KEY_01
+    priority: 10
+    quota_scope: gemini-project-01
+    max_concurrency: 4
+    enabled: true
+
+  - route_id: gemini-02-flash-lite
+    alias_group: gemini-free-pool
+    provider: gemini
+    model: gemini/gemini-3.8-flash
+    api_key_env: GEMINI_API_KEY_02
+    priority: 10
+    quota_scope: gemini-project-02
+    max_concurrency: 4
+    enabled: true
+
+  - route_id: openrouter-01-gemini
+    alias_group: openrouter-gemini-pool
+    provider: openrouter
+    model: openrouter/google/gemini-3.8-flash
+    api_key_env: OPENROUTER_API_KEY_01
+    priority: 20
+    quota_scope: openrouter-account-01
+    max_concurrency: 3
+    enabled: true
+
+  - route_id: openrouter-02-backup
+    alias_group: openrouter-backup-pool
+    provider: openrouter
+    model: openrouter/x-ai/grok-4.3
+    api_key_env: OPENROUTER_API_KEY_01
+    priority: 30
+    quota_scope: openrouter-account-01
+    max_concurrency: 3
+    enabled: true
+    capabilities:
+      supports_reasoning: true
+      supports_json_mode: true
+      supports_extra_body: true
+
+  - route_id: openrouter-01-sentiment
+    alias_group: openrouter-sentiment-pool
+    provider: openrouter
+    model: openrouter/perplexity/sonar-pro
+    api_key_env: OPENROUTER_API_KEY_01
+    priority: 10
+    quota_scope: openrouter-account-01
+    max_concurrency: 2
+    enabled: true
+    capabilities:
+      supports_reasoning: false
+      supports_json_mode: false
+      supports_extra_body: false

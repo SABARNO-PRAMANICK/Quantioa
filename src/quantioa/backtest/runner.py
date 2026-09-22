@@ -17,7 +17,7 @@ class BacktestRunner:
     """
     Orchestrates the TradingLoop to process historical data asynchronously.
     """
-    def __init__(self, broker_adapter, capital: float = 100_000.0, commission_model: CommissionModel = CommissionModel.INDIA_EQUITY):
+    def __init__(self, broker_adapter, capital: float = 100_000.0, commission_model: CommissionModel = CommissionModel.HYPERLIQUID):
         self.broker = broker_adapter
         self.capital = capital
         self.friction_model = FrictionModel(commission_model)
@@ -43,7 +43,7 @@ class BacktestRunner:
         symbol = strategy_config.get("symbol", "UNKNOWN")
         strategy_id = strategy_config.get("strategy_id", "DEFAULT")
         
-        logger.info(f"Initializing Backtest {strategy_id} for {symbol} with ₹{self.capital}")
+        logger.info(f"Initializing Backtest {strategy_id} for {symbol} with ${self.capital}")
 
         # Instantiate unified Event-Driven Engine
         from quantioa.backtest.strategy_config import StrategyConfig

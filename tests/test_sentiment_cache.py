@@ -11,9 +11,11 @@ from quantioa.services.sentiment.cache import SentimentCache
 
 
 @pytest.fixture
-def cache():
+def cache(monkeypatch):
     """In-memory-only cache (no Redis)."""
-    return SentimentCache(redis_url=None, ttl=60)
+    from quantioa.config import settings
+    monkeypatch.setattr(settings, "redis_url", "")
+    return SentimentCache(redis_url="", ttl=60)
 
 
 class TestStoreAndGet:
@@ -48,8 +50,10 @@ class TestStoreAndGet:
 
 class TestTTL:
     @pytest.mark.asyncio
-    async def test_expired_entry_returns_none(self):
-        cache = SentimentCache(redis_url=None, ttl=1)  # 1 second TTL
+    async def test_expired_entry_returns_none(self, monkeypatch):
+        from quantioa.config import settings
+        monkeypatch.setattr(settings, "redis_url", "")
+        cache = SentimentCache(redis_url="", ttl=1)  # 1 second TTL
         await cache.connect()
 
         await cache.store("TEST", {"score": 0.5})
@@ -97,10 +101,16 @@ class TestClear:
 
 
 class TestRedisStatus:
-    def test_not_connected_without_redis(self, cache):
+    def test_not_connected_without_redis(self, monkeypatch):
+        from quantioa.config import settings
+        monkeypatch.setattr(settings, "redis_url", "")
+        cache = SentimentCache(redis_url="", ttl=60)
         assert cache.is_redis_connected is False
 
     @pytest.mark.asyncio
-    async def test_connect_without_url_stays_memory(self, cache):
+    async def test_connect_without_url_stays_memory(self, monkeypatch):
+        from quantioa.config import settings
+        monkeypatch.setattr(settings, "redis_url", "")
+        cache = SentimentCache(redis_url="", ttl=60)
         await cache.connect()
         assert cache.is_redis_connected is False

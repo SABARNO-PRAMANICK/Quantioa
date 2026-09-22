@@ -1,9 +1,12 @@
 """
-Abstract base class for broker adapters.
+Abstract base class for exchange adapters.
 
-All broker integrations (Upstox, Zerodha, Shoonje) implement this interface
+All exchange integrations (Hyperliquid, dYdX, Paper) implement this interface
 so the trading engine can call adapter.place_order() without caring which
-broker is being used.
+exchange is being used.
+
+Crypto pivot: extended with perpetual-specific methods for leverage,
+funding rates, mark price, and liquidation price.
 """
 
 from __future__ import annotations
@@ -20,9 +23,9 @@ from quantioa.models.types import (
 
 
 class BrokerAdapter(ABC):
-    """Abstract broker adapter interface.
+    """Abstract exchange adapter interface.
 
-    Concrete implementations normalize broker-specific API responses
+    Concrete implementations normalize exchange-specific API responses
     into common types (Quote, OrderResponse, Position).
     """
 
@@ -62,11 +65,6 @@ class BrokerAdapter(ABC):
         ...
 
     @abstractmethod
-    async def get_holdings(self) -> list[Position]:
-        """Get holdings (delivery positions)."""
-        ...
-
-    @abstractmethod
     async def get_account_balance(self) -> float:
         """Get available account balance / margin."""
         ...
@@ -101,4 +99,58 @@ class BrokerAdapter(ABC):
     @abstractmethod
     async def get_trades(self) -> list[dict]:
         """Get all trades executed today."""
+        ...
+
+    # ─── Perpetual-Specific Methods ───────────────────────────────────────
+
+    @abstractmethod
+    async def get_mark_price(self, symbol: str) -> float:
+        """Get the exchange mark price for a perpetual contract.
+
+        Mark price is used for liquidation calculations and differs
+        from the last traded price (index + funding).
+        """
+        ...
+
+    @abstractmethod
+    async def get_funding_rate(self, symbol: str) -> float:
+        """Get current funding rate for a perpetual contract.
+
+        Returns the rate as a decimal (e.g., 0.0001 = 0.01%).
+        Positive = longs pay shorts, Negative = shorts pay longs.
+        """
+        ...
+
+    @abstractmethod
+    async def set_leverage(self, symbol: str, leverage: int) -> bool:
+        """Set leverage for a specific symbol.
+
+        Args:
+            symbol: Trading pair (e.g., "BTC/USDC:USDC").
+            leverage: Target leverage (1-50x depending on asset).
+
+        Returns:
+            True if leverage was set successfully.
+        """
+        ...
+
+    @abstractmethod
+    async def get_liquidation_price(self, symbol: str) -> float | None:
+        """Get liquidation price for current position on a symbol.
+
+        Returns None if no position exists.
+        """
+        ...
+
+    @abstractmethod
+    async def set_margin_mode(self, symbol: str, mode: str) -> bool:
+        """Set margin mode for a symbol.
+
+        Args:
+            symbol: Trading pair.
+            mode: "ISOLATED" or "CROSS".
+
+        Returns:
+            True if margin mode was set successfully.
+        """
         ...

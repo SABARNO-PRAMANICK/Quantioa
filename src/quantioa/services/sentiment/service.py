@@ -3,7 +3,8 @@
 Sentiment Service — standalone process that refreshes sentiment on a schedule.
 
 Runs independently from the trading agent. Calls Perplexity Sonar Pro
-every N hours (default 6) and caches the results in Redis.
+via the internal LLM Router every N hours (default 6) and caches the
+results in Redis.
 
 Run:
     # As a module
@@ -36,7 +37,7 @@ from quantioa.services.sentiment.cache import SentimentCache
 logger = logging.getLogger(__name__)
 
 # Symbols to track sentiment for
-DEFAULT_SYMBOLS = ["NIFTY50", "BANKNIFTY", "SENSEX"]
+DEFAULT_SYMBOLS = ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
 
 
 @dataclass
@@ -104,18 +105,19 @@ class SentimentService:
     def _resolve_mode(self) -> str:
         """Resolve effective mode as intraday or overnight.
 
-        `auto` chooses intraday during NSE market hours, overnight otherwise.
+        Crypto markets trade 24/7. `auto` alternates between
+        intraday (normal research) and overnight (12h rolling briefing)
+        based on a simple time-of-day heuristic in UTC.
         """
         if self.mode in {"intraday", "overnight"}:
             return self.mode
 
-        now_ist = datetime.now(tz=ZoneInfo("Asia/Kolkata"))
-        open_t = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
-        close_t = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
-        is_weekday = now_ist.weekday() < 5
-        if is_weekday and open_t <= now_ist <= close_t:
-            return "intraday"
-        return "overnight"
+        # Crypto is 24/7 — use UTC hours to alternate modes
+        now_utc = datetime.now(tz=ZoneInfo("UTC"))
+        # Overnight briefing runs 00:00-06:00 UTC; intraday otherwise
+        if 0 <= now_utc.hour < 6:
+            return "overnight"
+        return "intraday"
 
     async def start(self) -> None:
         """Connect cache and begin refresh loop."""
@@ -298,17 +300,19 @@ class SentimentService:
         def _safe_float(v: dict | float | str | None) -> float:
             if isinstance(v, dict):
                 return float(v.get("score", 0.0))
+            if v is None:
+                return 0.0
             try:
                 return float(v)
             except (ValueError, TypeError):
                 return 0.0
 
         return {
-            "domestic_macro": {"score": _safe_float(factors.get("domestic_macro"))},
-            "global_cues": {"score": _safe_float(factors.get("global_cues"))},
-            "sector_specific": {"score": _safe_float(factors.get("sector_specific"))},
-            "institutional_flows": {"score": _safe_float(factors.get("institutional_flows"))},
-            "technical_context": {"score": _safe_float(factors.get("technical_context"))},
+            "on_chain_flows": {"score": _safe_float(factors.get("on_chain_flows"))},
+            "global_macro": {"score": _safe_float(factors.get("global_macro"))},
+            "regulatory": {"score": _safe_float(factors.get("regulatory"))},
+            "defi_ecosystem": {"score": _safe_float(factors.get("defi_ecosystem"))},
+            "derivatives_positioning": {"score": _safe_float(factors.get("derivatives_positioning"))},
         }
 
     async def refresh_once(self) -> None:

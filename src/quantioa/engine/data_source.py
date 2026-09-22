@@ -13,7 +13,7 @@ class DataSource(ABC):
     """Abstract base class for all market data ingestion."""
 
     @abstractmethod
-    async def get_events(self) -> AsyncGenerator[MarketEvent, None]:
+    def get_events(self) -> AsyncGenerator[MarketEvent, None]:
         """Yield market events sequentially."""
         pass
     
@@ -25,8 +25,8 @@ class DataSource(ABC):
 
 class LiveDataSource(DataSource):
     """
-    Subscribes to live WebSocket streams (e.g., Upstox) and yields events.
-    In a real implementation, this would connect to the broker WS and yield ticks.
+    Subscribes to live WebSocket streams (e.g., Hyperliquid via ccxt.pro) and yields events.
+    In a real implementation, this connects to the exchange WS and yields ticks.
     """
     def __init__(self, symbols: list[str]):
         self.symbols = symbols
@@ -57,7 +57,7 @@ class SyntheticDataSource(DataSource):
         initial_price: float — starting close price (default: 100.0)
         volatility: float   — annualized vol as fraction (default: 0.02)
         drift: float        — per-step drift (default: 0.0001)
-        start_time: str     — ISO datetime start (default: "2024-01-02 09:15:00")
+        start_time: str     — ISO datetime start (default: "2024-01-02 00:00:00")
         interval_seconds: int — seconds between candles (default: 60)
     """
 
@@ -65,10 +65,10 @@ class SyntheticDataSource(DataSource):
         self.symbol = scenario_config.get("symbol", "SYNTHETIC")
         self.num_ticks = scenario_config.get("num_ticks", 1000)
         self.initial_price = scenario_config.get("initial_price", 100.0)
-        self.volatility = scenario_config.get("volatility", 0.02)
+        self.volatility = scenario_config.get("volatility", 0.03)  # 3% daily vol for crypto
         self.drift = scenario_config.get("drift", 0.0001)
         self.start_time = datetime.fromisoformat(
-            scenario_config.get("start_time", "2024-01-02 09:15:00")
+            scenario_config.get("start_time", "2024-01-02 00:00:00")
         )
         self.interval_seconds = scenario_config.get("interval_seconds", 60)
 

@@ -67,7 +67,7 @@ app = FastAPI(title="Quantioa AI Service", version="0.1.0", lifespan=lifespan)
 
 
 class OptimizationRequest(BaseModel):
-    symbol: str = "NIFTY50"
+    symbol: str = "BTC/USDC:USDC"
     indicators: dict[str, float] = {}
     current_params: dict[str, float] = {}
     recent_performance: dict[str, float] = {}
@@ -157,11 +157,11 @@ async def get_sentiment(symbol: str):
         "age_hours": sentiment.age_hours,
         "available": sentiment.available,
         "factors": {
-            "domestic_macro": sentiment.factors.domestic_macro,
-            "global_cues": sentiment.factors.global_cues,
-            "sector_specific": sentiment.factors.sector_specific,
-            "institutional_flows": sentiment.factors.institutional_flows,
-            "technical_context": sentiment.factors.technical_context,
+            "on_chain_flows": getattr(sentiment.factors, "on_chain_flows", 0.0),
+            "global_macro": getattr(sentiment.factors, "global_macro", 0.0),
+            "regulatory": getattr(sentiment.factors, "regulatory", 0.0),
+            "defi_ecosystem": getattr(sentiment.factors, "defi_ecosystem", 0.0),
+            "derivatives_positioning": getattr(sentiment.factors, "derivatives_positioning", 0.0),
         },
         "risks": sentiment.risks,
         "catalysts": sentiment.catalysts,
@@ -198,11 +198,11 @@ async def refresh_sentiment(symbol: str):
             "confidence": sentiment.confidence,
             "available": sentiment.available,
             "factors": {
-                "domestic_macro": sentiment.factors.domestic_macro,
-                "global_cues": sentiment.factors.global_cues,
-                "sector_specific": sentiment.factors.sector_specific,
-                "institutional_flows": sentiment.factors.institutional_flows,
-                "technical_context": sentiment.factors.technical_context,
+                "on_chain_flows": getattr(sentiment.factors, "on_chain_flows", 0.0),
+                "global_macro": getattr(sentiment.factors, "global_macro", 0.0),
+                "regulatory": getattr(sentiment.factors, "regulatory", 0.0),
+                "defi_ecosystem": getattr(sentiment.factors, "defi_ecosystem", 0.0),
+                "derivatives_positioning": getattr(sentiment.factors, "derivatives_positioning", 0.0),
             },
         },
     }
@@ -237,12 +237,13 @@ async def list_models():
     return {
         "primary": {
             "model": settings.ai_model,
-            "provider": "OpenRouter",
-            "features": ["reasoning", "chain-of-thought", "multi-turn"],
+            "provider": "LLM Router (internal)",
+            "features": ["reasoning", "chain-of-thought", "multi-turn", "429-aware-fallback"],
         },
         "sentiment": {
             "model": settings.perplexity_model,
-            "provider": "OpenRouter",
+            "provider": "LLM Router (internal)",
             "features": ["web-search", "news-aggregation"],
         },
     }
+

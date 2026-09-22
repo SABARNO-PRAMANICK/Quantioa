@@ -50,7 +50,7 @@ class AITradingStrategy:
         try:
             import redis.asyncio as aioredis
             r = aioredis.from_url(settings.redis_url, decode_responses=True)
-            data = await r.hgetall(f"strategy_metrics:{self.symbol}")
+            data = await r.hgetall(f"strategy_metrics:{self.symbol}") # type: ignore
             await r.aclose()
             if data:
                 return {

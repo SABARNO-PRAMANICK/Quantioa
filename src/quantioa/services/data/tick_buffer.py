@@ -1,7 +1,7 @@
 """
 Phase 8 — Redis Tick Buffer (Layer 0: Zero-Cost Data Ingestion).
 
-Registers as a callback on the UpstoxWebSocketClient and processes every
+Registers as a callback on the CryptoAdapter and processes every
 incoming tick through the StreamingIndicatorSuite, then writes enriched
 indicator snapshots to Redis sorted sets for consumption by swarm workers.
 
@@ -44,7 +44,7 @@ _MAX_TICKS_PER_SYMBOL = 2_000
 class TickBuffer:
     """Streaming tick ingestion daemon.
 
-    Registers on the UpstoxWebSocketClient via ``register_callback()`` and
+    Registers on the CryptoAdapter via ``register_callback()`` and
     processes every incoming tick:
 
     1. Run indicator suite (O(1) per tick — streaming algorithms).
@@ -60,7 +60,7 @@ class TickBuffer:
     Usage::
 
         buffer = TickBuffer(redis_url="redis://localhost:6379/0",
-                            symbols=["RELIANCE", "TCS", "INFY"])
+                            symbols=["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"])
         await buffer.start(ws_client)
     """
 
@@ -109,7 +109,7 @@ class TickBuffer:
         """Connect to Redis and register self as a WebSocket tick callback.
 
         Args:
-            ws_client: An initialised ``UpstoxWebSocketClient`` instance.
+            ws_client: An initialised ``CryptoAdapter`` instance.
         """
         self._redis = aioredis.from_url(
             self._redis_url, encoding="utf-8", decode_responses=True
@@ -172,8 +172,8 @@ class TickBuffer:
         book = OrderBookSnapshot(
             symbol=symbol,
             timestamp=tick.timestamp,
-            bids=[OrderBookLevel(price=tick.low, quantity=tick.volume * 0.5)],
-            asks=[OrderBookLevel(price=tick.high, quantity=tick.volume * 0.5)],
+            bids=[OrderBookLevel(price=tick.low, quantity=int(tick.volume * 0.5))],
+            asks=[OrderBookLevel(price=tick.high, quantity=int(tick.volume * 0.5))],
         )
         ofi_result = self._ofi_analyzers[symbol].analyze(book)
         ofi_value = ofi_result.ofi
@@ -235,6 +235,7 @@ class TickBuffer:
             "signal_price_above_vwap": snapshot.signal_price_above_vwap,
         })
 
+        assert self._redis is not None
         pipe = self._redis.pipeline(transaction=False)
         tick_key = f"ticks:{symbol}"
         meta_key = f"ticks:meta:{symbol}"

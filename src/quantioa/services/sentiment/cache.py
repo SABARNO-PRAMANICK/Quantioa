@@ -10,10 +10,10 @@ Usage:
     cache = SentimentCache(redis_url="redis://localhost:6379/0")
 
     # Write (called by the sentiment service only)
-    await cache.store("NIFTY50", {"score": 0.3, "summary": "Bullish on earnings"})
+    await cache.store("BTC/USDC:USDC", {"score": 0.3, "summary": "Bullish on ETF inflows"})
 
     # Read (called by trading agent)
-    data = await cache.get("NIFTY50")  # returns dict or None
+    data = await cache.get("BTC/USDC:USDC")  # returns dict or None
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ class SentimentCache:
     """Redis-backed sentiment cache with in-memory fallback.
 
     The cache is intentionally simple:
-    - Key: `quantioa:sentiment:{SYMBOL}` (e.g. `quantioa:sentiment:NIFTY50`)
+    - Key: `quantioa:sentiment:{SYMBOL}` (e.g. `quantioa:sentiment:BTC/USDC:USDC`)
     - Value: JSON string with sentiment data + metadata
     - TTL: 6 hours (configurable)
     """
@@ -65,7 +65,7 @@ class SentimentCache:
                     decode_responses=True,
                     socket_connect_timeout=3,
                 )
-                await self._redis.ping()
+                await self._redis.ping() # type: ignore
                 self._connected = True
                 logger.info("Sentiment cache connected to Redis: %s", self._redis_url)
             except Exception as e:

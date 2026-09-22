@@ -107,6 +107,7 @@ class StreamingRSI:
             self._avg_gain = gain
             self._avg_loss = loss
         else:
+            assert self._avg_gain is not None and self._avg_loss is not None
             self._avg_gain = self._alpha * gain + (1.0 - self._alpha) * self._avg_gain
             self._avg_loss = self._alpha * loss + (1.0 - self._alpha) * self._avg_loss
 

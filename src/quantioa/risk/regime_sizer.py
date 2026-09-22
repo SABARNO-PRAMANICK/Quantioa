@@ -27,6 +27,13 @@ from quantioa.models.enums import VolatilityRegime
 
 logger = logging.getLogger(__name__)
 
+# ─── Quarter-Kelly Position Sizing Cap ────────────────────────────────────────
+# Derived from: f* = (p*b - q) / b = (0.73*1.5 - 0.27) / 1.5 ≈ 0.55 (Full Kelly)
+# Quarter-Kelly: g * f* = 0.25 * 0.55 = 0.1375 → 13.75% max capital per trade.
+# This prevents aggressive regime profiles from over-allocating and causing
+# outsized drawdowns during volatile regime transitions.
+QUARTER_KELLY_CAP: float = 0.1375
+
 
 class AggressivenessLevel(str, Enum):
     """Unified aggressiveness profile derived from trend × volatility."""
@@ -106,7 +113,7 @@ _PARAMS: dict[AggressivenessLevel, dict] = {
         "entry_cooldown_ticks": 1,
         "exit_cooldown_ticks": 2,
         "sar_cooldown_ticks": 1,
-        "max_capital_pct": 0.40,
+        "max_capital_pct": QUARTER_KELLY_CAP,  # Capped by Quarter-Kelly
     },
     AggressivenessLevel.BULL_AGGRESSIVE: {
         "capital_multiplier": 2.0,
@@ -114,7 +121,7 @@ _PARAMS: dict[AggressivenessLevel, dict] = {
         "entry_cooldown_ticks": 3,
         "exit_cooldown_ticks": 5,
         "sar_cooldown_ticks": 1,
-        "max_capital_pct": 0.30,
+        "max_capital_pct": QUARTER_KELLY_CAP,  # Capped by Quarter-Kelly
     },
     AggressivenessLevel.BULL_MODERATE: {
         "capital_multiplier": 1.5,
@@ -122,7 +129,7 @@ _PARAMS: dict[AggressivenessLevel, dict] = {
         "entry_cooldown_ticks": 5,
         "exit_cooldown_ticks": 10,
         "sar_cooldown_ticks": 3,
-        "max_capital_pct": 0.25,
+        "max_capital_pct": QUARTER_KELLY_CAP,  # Capped by Quarter-Kelly
     },
     AggressivenessLevel.MODERATE: {
         "capital_multiplier": 1.2,
@@ -130,7 +137,7 @@ _PARAMS: dict[AggressivenessLevel, dict] = {
         "entry_cooldown_ticks": 5,
         "exit_cooldown_ticks": 10,
         "sar_cooldown_ticks": 3,
-        "max_capital_pct": 0.20,
+        "max_capital_pct": QUARTER_KELLY_CAP,  # Capped by Quarter-Kelly
     },
     AggressivenessLevel.NORMAL: {
         "capital_multiplier": 1.0,
@@ -141,19 +148,19 @@ _PARAMS: dict[AggressivenessLevel, dict] = {
         "max_capital_pct": 0.15,
     },
     AggressivenessLevel.CAUTIOUS: {
-        "capital_multiplier": 0.5,
-        "lot_multiplier": 0.5,
-        "entry_cooldown_ticks": 30,
-        "exit_cooldown_ticks": 60,
-        "sar_cooldown_ticks": 20,
-        "max_capital_pct": 0.10,
+        "capital_multiplier": 0.8,
+        "lot_multiplier": 0.8,
+        "entry_cooldown_ticks": 20,
+        "exit_cooldown_ticks": 40,
+        "sar_cooldown_ticks": 10,
+        "max_capital_pct": 0.10,  # Under Quarter-Kelly: reduced for safety
     },
     AggressivenessLevel.DEFENSIVE: {
-        "capital_multiplier": 0.25,
-        "lot_multiplier": 0.25,
+        "capital_multiplier": 0.5,
+        "lot_multiplier": 0.5,
         "entry_cooldown_ticks": 40,
         "exit_cooldown_ticks": 80,
-        "sar_cooldown_ticks": 30,
+        "sar_cooldown_ticks": 20,
         "max_capital_pct": 0.07,
     },
     AggressivenessLevel.CRISIS: {

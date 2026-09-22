@@ -45,21 +45,18 @@ export function PreMarketNudge() {
     if (brokerData.expires_at) {
         const date = new Date(brokerData.expires_at);
         timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } else if (brokerName === 'upstox') {
-        timeStr = '3:30 AM';
-    } else if (brokerName === 'zerodha') {
-        timeStr = '6:00 AM';
     }
+
+    const displayName = brokerName === 'hyperliquid_mainnet' ? 'Mainnet' : 'Testnet';
 
     return (
       <div key={brokerName} className={styles.nudgeBanner}>
         <AlertCircle size={18} className={styles.icon} />
         <div>
-          Your {brokerName.charAt(0).toUpperCase() + brokerName.slice(1)} session expired at {timeStr}.{" "}
+          Your {displayName} session expired at {timeStr}.{" "}
           <button className={styles.linkBtn} onClick={() => handleReconnect(brokerName)}>
             Click here to reconnect
-          </button>{" "}
-          before market opens.
+          </button>
         </div>
       </div>
     );
@@ -67,8 +64,8 @@ export function PreMarketNudge() {
 
   return (
     <div className={styles.nudgeContainer}>
-      {renderBanner("upstox", status.upstox)}
-      {renderBanner("zerodha", status.zerodha)}
+      {renderBanner("hyperliquid_mainnet", status?.hyperliquid_mainnet)}
+      {renderBanner("hyperliquid_testnet", status?.hyperliquid_testnet)}
     </div>
   );
 }

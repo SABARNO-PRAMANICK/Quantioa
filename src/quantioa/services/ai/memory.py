@@ -53,15 +53,15 @@ class SwarmMemory:
 
         # After a trade executes:
         await mem.store_trade_memory(
-            symbol="RELIANCE",
-            trade_summary="Bought RELIANCE at ₹2850. RSI was 28, MACD bullish cross. "
-                          "Auto sector bullish per morning briefing.",
+            symbol="ETH/USDC:USDC",
+            trade_summary="Went long ETH at $2850. RSI was 28, MACD bullish cross. "
+                          "On-chain flows bullish per rolling briefing.",
             user_id="user_abc",
             pnl=1250.0,
         )
 
         # Before a worker invokes Gemini:
-        history = await mem.retrieve_symbol_history("RELIANCE", user_id="user_abc")
+        history = await mem.retrieve_symbol_history("ETH/USDC:USDC", user_id="user_abc")
     """
 
     def __init__(self, api_key: str | None = None) -> None:
@@ -94,15 +94,15 @@ class SwarmMemory:
         """Store a trade episode as a Mem0 memory.
 
         Mem0 automatically extracts atomic facts from the ``trade_summary``
-        text (e.g., "RSI was oversold", "stop loss at ₹2800").
+        text (e.g., "RSI was oversold", "stop loss at $2800").
 
         Args:
-            symbol: NSE/BSE symbol (e.g., "RELIANCE").
+            symbol: Trading pair symbol (e.g., "ETH/USDC:USDC").
             trade_summary: Natural-language summary of the trade context and
                 outcome. Include price, reasoning, and result.
             user_id: Quantioa user ID for isolation.
             agent_id: Who is storing this memory ("pm" or "worker_N").
-            pnl: Realised P&L in INR, if available at storage time.
+            pnl: Realised P&L in USDC, if available at storage time.
             expiry_days: Days until this memory expires. Defaults to
                 ``settings.mem0_expiry_days_default``.
 
@@ -122,7 +122,7 @@ class SwarmMemory:
                 "role": "assistant",
                 "content": (
                     f"Memory stored for {symbol}. "
-                    f"PnL: {'₹' + str(pnl) if pnl is not None else 'pending'}. "
+                    f"PnL: {'$' + str(pnl) if pnl is not None else 'pending'}. "
                     f"Expires: {expiry_ts[:10]}."
                 ),
             },
@@ -251,7 +251,7 @@ class SwarmMemory:
             date = m.get("created_at", "")[:10]  # YYYY-MM-DD
             memory_text = m.get("memory", "").replace("|", "\\|")[:120]
             pnl = meta.get("pnl")
-            pnl_str = f"₹{pnl:+.0f}" if pnl is not None else "—"
+            pnl_str = f"${pnl:+.0f}" if pnl is not None else "—"
             lines.append(f"| {date} | {memory_text} | {pnl_str} |")
 
         return "\n".join(lines)
@@ -270,7 +270,7 @@ class SwarmMemory:
         "Rules:\n"
         "- Max 200 words.\n"
         "- Do NOT invent facts not present in the raw memories.\n"
-        "- Write in third person past tense (e.g., 'RELIANCE exhibited…').\n"
+        "- Write in third person past tense (e.g., 'ETH exhibited…').\n"
         "- Output ONLY the MemScene paragraph, no preamble or formatting."
     )
 
@@ -288,7 +288,7 @@ class SwarmMemory:
         This reduces retrieval noise — tomorrow's workers will find one clean
         MemScene per symbol instead of 20+ noisy raw trade snippets.
 
-        Should be scheduled to run at ~16:00 IST (30 min after market close)
+        Should be scheduled to run every 24 hours (rolling UTC cycle)
         or via a cron job / APScheduler task.
 
         Args:
@@ -433,11 +433,11 @@ class SwarmMemory:
 
             dump_lines.append(f"[{created}] {text}")
             if pnl is not None:
-                dump_lines[-1] += f" (PnL: ₹{pnl:+.0f})"
+                dump_lines[-1] += f" (PnL: ${pnl:+.0f})"
 
         raw_dump = "\n".join(dump_lines)
         pnl_summary = (
-            f"Aggregate PnL: ₹{total_pnl:+.0f} across {pnl_count} trades."
+            f"Aggregate PnL: ${total_pnl:+.0f} across {pnl_count} trades."
             if pnl_count > 0
             else "No PnL data recorded."
         )
@@ -510,7 +510,7 @@ class SwarmMemory:
         await loop.run_in_executor(None, store_call)
 
         logger.info(
-            "SwarmMemory: MemScene created for %s (%d memories → 1 scene, PnL=₹%.0f)",
+            "SwarmMemory: MemScene created for %s (%d memories → 1 scene, PnL=$%.0f)",
             symbol, len(memories), total_pnl,
         )
 

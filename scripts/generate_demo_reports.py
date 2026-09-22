@@ -101,7 +101,7 @@ async def run_report(name: str, months: int, end_date: datetime):
         "start_date": start_str,
         "end_date": end_str,
         "initial_capital": 10000000.0,
-        "commission_model": "india_equity",
+        "commission_model": "hyperliquid",
         "slippage_model": "realistic",
     }
 
