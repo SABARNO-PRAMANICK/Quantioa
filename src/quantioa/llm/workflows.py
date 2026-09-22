@@ -151,7 +151,7 @@ CRITICAL INSTRUCTION: You are strictly prohibited from generating counter-trend 
                 },
             ],
             enable_reasoning=True,
-            temperature=0.0,  # Deterministic: same indicators → same decision every run
+            temperature=1.0,  # Gemini 3.8 recommended temperature
         )
 
         content = response["content"]

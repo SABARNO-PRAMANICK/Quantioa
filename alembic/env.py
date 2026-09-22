@@ -21,10 +21,10 @@ from quantioa.db.base import Base
 from quantioa.db.models import (  # noqa: F401
     AIDecisionLog,
     AuditTrail,
-    BrokerAccount,
     PerformanceSnapshot,
     Trade,
     User,
+    WalletConnection,
 )
 
 # Alembic Config object

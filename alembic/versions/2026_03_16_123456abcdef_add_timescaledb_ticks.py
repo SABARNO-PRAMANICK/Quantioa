@@ -23,11 +23,16 @@ def upgrade() -> None:
     import logging
     logger = logging.getLogger("alembic")
     has_timescaledb = False
-    try:
-        op.execute("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
-        has_timescaledb = True
-    except Exception as e:
-        logger.warning("TimescaleDB extension not available or failed to load. Falling back to standard table: %s", e)
+    bind = op.get_bind()
+    ext_available = bind.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'timescaledb'")).scalar()
+    if ext_available:
+        try:
+            op.execute("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
+            has_timescaledb = True
+        except Exception as e:
+            logger.warning("TimescaleDB extension failed to load: %s", e)
+    else:
+        logger.warning("TimescaleDB extension not available in this postgres instance. Falling back to standard table.")
 
     # 1. Create the standard PostgreSQL table
     op.create_table(
