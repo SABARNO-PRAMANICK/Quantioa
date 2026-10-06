@@ -114,6 +114,8 @@ class TradingLoop:
         logger.info(f"Starting TradingLoop with {source.__class__.__name__}")
         
         async for event in source.get_events():
+            if self.collector is not None:
+                self.collector.on_tick(event, getattr(event, "timestamp", time.time()))
             await self.process_tick(event)
             
         logger.info("DataSource exhausted. Returning LoopStats.")
@@ -131,6 +133,8 @@ class TradingLoop:
         execution_manager: ExecutionManager | None = None,
         strategy=None,
         ai_mode: bool = False,
+        collector: Any | None = None,
+        min_stop_distance_pct: float = 0.025,
     ) -> None:
         self.broker = broker
         self.symbol = symbol
@@ -138,6 +142,8 @@ class TradingLoop:
         self.trade_qty = trade_quantity
         self.strategy = strategy
         self.ai_mode = ai_mode
+        self.collector = collector
+        self.min_stop_distance_pct = min_stop_distance_pct
 
         # Components
         self.indicators = StreamingIndicatorSuite()
@@ -215,7 +221,15 @@ class TradingLoop:
 
         # 3. Check existing position for stop-loss / trailing stop
         if self._in_position:
-            stop_hit = self.risk.check_position(tick.symbol, tick.close, atr)
+            stop_hit = self.risk.check_position(
+                tick.symbol,
+                tick.close,
+                atr,
+                high=tick.high or tick.close,
+                low=tick.low or tick.close,
+                volume=tick.volume,
+                avg_volume=getattr(self.indicators.sma_50, "value", 0.0) or tick.volume,
+            )
             if stop_hit:
                 side_before = self._position_side
                 pnl = await self._close_position(tick, reason="STOP_LOSS")
@@ -476,7 +490,22 @@ class TradingLoop:
 
         natr = (atr / tick.close * 100) if tick.close > 0 else 0.0
         # Register with risk framework using the actual slipped price and live NATR
-        self.risk.register_position(tick.symbol, side.value, self._entry_price, atr, custom_sl, custom_tp, natr=natr, is_extreme_bull=is_extreme_bull) # type: ignore
+        self.risk.register_position(
+            tick.symbol, side.value, self._entry_price, atr, custom_sl, custom_tp,
+            natr=natr, is_extreme_bull=is_extreme_bull, min_stop_distance_pct=self.min_stop_distance_pct,
+        ) # type: ignore
+
+        if self.collector is not None:
+            trade_id = f"T-{self._trade_counter}"
+            self.collector.record_order_execution(
+                trade_id=trade_id,
+                side=side.value,
+                entry_price=self._entry_price,
+                position_size_usd=self._entry_price * qty,
+                quantity=qty,
+                stop_loss=custom_sl,
+                take_profit=custom_tp,
+            )
 
     async def _close_position(self, tick: MarketEvent, reason: str = "") -> float:
         """Close current position and return P&L."""
@@ -518,6 +547,19 @@ class TradingLoop:
             "EXIT %s %s @ $%.2f | P&L: $%.2f (%s)",
             self._position_side, tick.symbol, tick.close, pnl, reason,
         )
+
+        if self.collector is not None:
+            trade_id = f"T-{self._trade_counter}"
+            trade_notional = self._entry_price * close_qty
+            pnl_pct = (pnl / trade_notional * 100.0) if trade_notional > 0 else 0.0
+            self.collector.settle_trade(
+                trade_id=trade_id,
+                exit_price=exit_price,
+                pnl_usd=pnl,
+                pnl_pct=pnl_pct,
+                exit_reason=reason,
+                exit_time=getattr(tick, "timestamp", time.time()),
+            )
 
         self._in_position = False
         self._position_side = ""

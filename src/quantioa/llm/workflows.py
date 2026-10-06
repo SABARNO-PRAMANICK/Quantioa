@@ -41,7 +41,11 @@ from typing import Any, TypedDict
 from langgraph.graph import END, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from quantioa.llm.client import chat_with_reasoning
+from quantioa.llm.client import (
+    chat_continuation,
+    chat_with_reasoning,
+    sentiment_query,
+)
 from quantioa.prompts import optimization as opt_prompts
 from quantioa.qs_api.partitioning import MultiAgentCapitalPartitioner
 from quantioa.qs_api.qdt_router import QuantumDecisionRouter
@@ -71,6 +75,7 @@ class TradingDecisionState(TypedDict, total=False):
     recent_performance: dict[str, float]
     current_total_capital: float  # Added for QS-API
     peak_equity: float  # Added for dynamic floor
+    recent_candles: list[dict]  # Sliding window of preceding candles
 
     # Agent State Vectors
     macro_state: dict[str, Any]
@@ -91,6 +96,23 @@ class TradingDecisionState(TypedDict, total=False):
     final_signal: str  # from PM orchestrator
     confidence: float
     reasoning: str
+
+    # Trajectory Telemetry
+    system_prompt: str
+    user_prompt: str
+    raw_response: str
+    raw_parsed_json: dict[str, Any]
+    latency_ms: int
+    token_metrics: dict[str, int]
+    deployed_model: str
+    route_id: str
+    vt_obpi_put_delta: float
+    qdt_approved: bool
+    qdt_effective_confidence: float
+    azte_anomaly: bool
+    snn_absorbed: bool
+    pm_veto_enacted: bool
+    pm_veto_reason: str | None
 
     # Control
     error: str | None
@@ -126,40 +148,52 @@ async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionSt
     macro_state = state.get("macro_state", {})
     indicators = state.get("indicators", {})
     sentiment_score = state.get("sentiment_score", 0.0)
+    recent_candles = state.get("recent_candles", [])
 
     try:
         # Prompt-Level State Injection
         market_regime = indicators.get("market_regime", "NEUTRAL")
-        directional_mode = "LONG_ONLY" if market_regime == "BULLISH" else ("SHORT_ONLY" if market_regime == "BEARISH" else "NEUTRAL")
-        
+        # If sentiment is heavily negative (<= -0.30), sentiment overrides bullish price lag
+        if sentiment_score <= -0.30 and market_regime == "BULLISH":
+            market_regime = "BEARISH"
+        elif sentiment_score >= 0.30 and market_regime == "BEARISH":
+            market_regime = "BULLISH"
+
+        if market_regime == "BULLISH":
+            directional_mode = "LONG_ONLY"
+            trend_guidance = "Focus on identifying high-probability long trend entries. If the market is pulling back or indicators conflict, output HOLD rather than SHORT."
+        elif market_regime == "BEARISH":
+            directional_mode = "SHORT_ONLY"
+            trend_guidance = "Focus on identifying high-probability short trend entries and breakdowns. If the market is rallying or indicators conflict, output HOLD rather than LONG."
+        else:
+            directional_mode = "TWO_WAY"
+            trend_guidance = "You may evaluate both LONG and SHORT setups based on technical momentum, volume profile, and sentiment confluence. Output HOLD if confluence is weak."
+
         dynamic_constraints = f"""
 [EXECUTION ENVELOPE CONSTRAINTS]
 The portfolio is trading under a strict capital preservation mandate.
 Micro Hysteresis Regime State: {market_regime}
 Execution Constraint Mode: {directional_mode}
-CRITICAL INSTRUCTION: You are strictly prohibited from generating counter-trend signals against the Macro Trend. If the Regime is BULLISH, you must output HOLD during short-term pullbacks rather than SHORT. Focus exclusively on identifying high-probability trend entries.
+Macro Sentiment Score: {sentiment_score:.2f}
+DIRECTIONAL GUIDANCE: {trend_guidance}
 """
+        system_content = opt_prompts.SYSTEM + "\n" + dynamic_constraints
+        user_content = opt_prompts.user_prompt(
+            indicators, macro_state, sentiment_score=sentiment_score, recent_candles=recent_candles
+        )
 
         response = await chat_with_reasoning(
             messages=[
-                {"role": "system", "content": opt_prompts.SYSTEM + "\n" + dynamic_constraints},
-                {
-                    "role": "user",
-                    "content": opt_prompts.user_prompt(
-                        indicators, macro_state, sentiment_score=sentiment_score
-                    ),
-                },
+                {"role": "system", "content": system_content},
+                {"role": "user", "content": user_content},
             ],
             enable_reasoning=True,
-            temperature=1.0,  # Gemini 3.8 recommended temperature
+            temperature=0.0,
         )
 
         content = response["content"]
         parsed = _extract_json(content)
 
-        # If the LLM uses native API reasoning (like Gemini Thinking/DeepSeek R1),
-        # it might return an empty string for the JSON 'reasoning' field and put
-        # the CoT into reasoning_details.
         native_reasoning = response.get("reasoning_details") or ""
         json_reasoning = parsed.get("reasoning", "")
 
@@ -172,13 +206,25 @@ CRITICAL INSTRUCTION: You are strictly prohibited from generating counter-trend 
 
         return {
             **state,
-            "technical_signal": parsed.get("signal", "HOLD"),
+            "technical_signal": parsed.get("signal") or parsed.get("action", "HOLD"),
             "technical_confidence": float(parsed.get("confidence", 0.0)),
             "technical_reasoning": final_reasoning,
-            # New: mandatory risk params forwarded to PM and execution layer
             "suggested_stop_loss": parsed.get("suggested_stop_loss"),
             "suggested_target": parsed.get("suggested_target"),
             "authorized_invalidation_level": parsed.get("invalidation_condition"),
+            # Trajectory Telemetry
+            "system_prompt": system_content,
+            "user_prompt": user_content,
+            "raw_response": content,
+            "raw_parsed_json": parsed,
+            "latency_ms": int(response.get("latency_ms", 0)),
+            "token_metrics": {
+                "prompt_tokens": int(response.get("prompt_tokens", 0)),
+                "completion_tokens": int(response.get("completion_tokens", 0)),
+                "reasoning_tokens": int(response.get("reasoning_tokens", 0)),
+            },
+            "deployed_model": response.get("model", "gemini/gemini-3.5-flash-lite"),
+            "route_id": response.get("route_id", "gemini-01-flash-lite"),
         }
     except Exception as e:
         logger.error("Technical Agent failed: %s", e)
@@ -187,6 +233,8 @@ CRITICAL INSTRUCTION: You are strictly prohibited from generating counter-trend 
             "technical_signal": "HOLD",
             "technical_confidence": 0.0,
             "error": f"Technical agent failed: {e}",
+            "system_prompt": system_content if "system_content" in locals() else "",
+            "user_prompt": user_content if "user_content" in locals() else "",
         }
 
 
@@ -214,32 +262,57 @@ async def node_sentiment_agent(state: TradingDecisionState) -> TradingDecisionSt
                 sentiment.age_hours,
                 sentiment.stale,
             )
+            return {
+                **state,
+                "sentiment_text": sentiment.summary,
+                "sentiment_score": sentiment.score,
+                "sentiment_factors": {
+                    "on_chain_flows": sentiment.factors.on_chain_flows,
+                    "global_macro": sentiment.factors.global_macro,
+                    "regulatory": sentiment.factors.regulatory,
+                    "defi_ecosystem": sentiment.factors.defi_ecosystem,
+                    "derivatives_positioning": sentiment.factors.derivatives_positioning,
+                },
+            }
+        elif "sentiment_score" in state:
+            _s_score = float(state.get("sentiment_score", 0.0))
+            _s_text = str(state.get("sentiment_text", "Historical Regime Sentiment"))
+            logger.info("Using state-passed historical sentiment for %s (score=%.2f)", symbol, _s_score)
+            return {
+                **state,
+                "sentiment_text": _s_text,
+                "sentiment_score": _s_score,
+                "sentiment_factors": {
+                    "on_chain_flows": _s_score,
+                    "global_macro": _s_score,
+                    "regulatory": _s_score,
+                    "defi_ecosystem": _s_score,
+                    "derivatives_positioning": _s_score,
+                },
+            }
         else:
             logger.info("No cached sentiment for %s, using neutral", symbol)
-
-        return {
-            **state,
-            "sentiment_text": sentiment.summary,
-            "sentiment_score": sentiment.score,
-            "sentiment_factors": {
-                "on_chain_flows": sentiment.factors.on_chain_flows,
-                "global_macro": sentiment.factors.global_macro,
-                "regulatory": sentiment.factors.regulatory,
-                "defi_ecosystem": sentiment.factors.defi_ecosystem,
-                "derivatives_positioning": sentiment.factors.derivatives_positioning,
-            },
-        }
+            return {
+                **state,
+                "sentiment_text": sentiment.summary,
+                "sentiment_score": sentiment.score,
+                "sentiment_factors": {
+                    "on_chain_flows": sentiment.factors.on_chain_flows,
+                    "global_macro": sentiment.factors.global_macro,
+                    "regulatory": sentiment.factors.regulatory,
+                    "defi_ecosystem": sentiment.factors.defi_ecosystem,
+                    "derivatives_positioning": sentiment.factors.derivatives_positioning,
+                },
+            }
     except Exception as e:
         logger.error("Sentiment cache read failed: %s", e)
-        # Fall back to neutral (crypto has no structural directional bias)
-        _neutral = 0.0
-        logger.info("Sentiment fallback: using neutral (%+.2f)", _neutral)
+        _fallback_score = float(state.get("sentiment_score", 0.0))
+        _fallback_text = str(state.get("sentiment_text", "Macro sentiment data unavailable. Defaulting to neutral (0.0) for crypto markets."))
+        logger.info("Sentiment fallback: using score (%+.2f)", _fallback_score)
         return {
             **state,
-            "sentiment_text": (
-                "Macro sentiment data unavailable. Defaulting to neutral (0.0) for crypto markets."
-            ),
-            "sentiment_score": _neutral,
+            "sentiment_text": _fallback_text,
+            "sentiment_score": _fallback_score,
             "error": f"Sentiment cache read failed: {e}",
         }
 
@@ -389,14 +462,25 @@ async def node_pm_orchestrator(state: TradingDecisionState) -> TradingDecisionSt
         # In actual crisis mode, PM enforces larger delays or specific macro overrides
         pass
 
-    if state.get("error"):
-        reasoning = f"ERROR: {state['error']} | {reasoning}"
+    pm_veto_enacted = False
+    pm_veto_reason = None
+    if technical_signal == "HOLD" and state.get("technical_signal") in ("LONG", "SHORT", "BUY", "SELL"):
+        pm_veto_enacted = True
+        pm_veto_reason = reasoning
 
     return {
         **state,
         "final_signal": technical_signal,
         "confidence": effective_confidence,
         "reasoning": reasoning,
+        "risk_multiplier": state.get("risk_multiplier", 2.0),
+        "vt_obpi_put_delta": ideal_weight if "ideal_weight" in locals() else 1.0,
+        "qdt_approved": approved if "approved" in locals() else True,
+        "qdt_effective_confidence": effective_confidence,
+        "azte_anomaly": is_anomaly if "is_anomaly" in locals() else False,
+        "snn_absorbed": not _snn.process_current(synaptic_current) if ("is_anomaly" in locals() and is_anomaly) else False,
+        "pm_veto_enacted": pm_veto_enacted,
+        "pm_veto_reason": pm_veto_reason,
     }
 
 

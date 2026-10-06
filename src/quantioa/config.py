@@ -119,14 +119,14 @@ class Settings(BaseSettings):
     # --- LLM Router ---
     llm_router_url: str = ""                   # e.g. http://llm-router:8000
     llm_router_internal_token: str = ""        # Bearer token for internal auth
-    llm_router_timeout_seconds: float = 15.0   # HTTP timeout for router calls
+    llm_router_timeout_seconds: float = 45.0   # HTTP timeout for router calls
     llm_router_required: bool = False          # If True, fail when router unreachable
     llm_router_config_file: str = ""           # Path to manifest YAML
     llm_router_config_json: str = ""           # Inline manifest JSON
 
     # --- Swarm LLM Models ---
-    worker_model: str = "gemini/gemini-3.8-flash"
-    pm_model: str = "gemini/gemini-3.8-flash"
+    worker_model: str = "gemini/gemini-3.5-flash-lite"
+    pm_model: str = "gemini/gemini-3.5-flash-lite"
 
     # --- Anomaly Detector ---
     anomaly_composite_trigger: float = 0.60

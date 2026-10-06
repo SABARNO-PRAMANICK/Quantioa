@@ -39,6 +39,7 @@ dependencies = [
     "ccxt>=4.5.58",
     "siwe>=4.4.0",
     "pyyaml>=6.0",
+    "pyarrow>=25.0.1",
 ]
 
 [project.optional-dependencies]

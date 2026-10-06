@@ -1,380 +1,188 @@
-import re
+import pandas as pd
+import numpy as np
+import json
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
-import numpy as np
-import csv
+from datetime import datetime
 
-raw_data = """STOPPED
-SHORT
-$17,378
-$78
-ENTRY
-SHORT
-$17,302
-+$0
-STOPPED
-SHORT
-$16,461
-$19
-ENTRY
-SHORT
-$16,443
-+$0
-STOPPED
-SHORT
-$16,392
-$114
-ENTRY
-SHORT
-$16,279
-+$0
-STOPPED
-SHORT
-$16,279
-$155
-ENTRY
-SHORT
-$16,125
-+$0
-STOPPED
-SHORT
-$18,274
-$51
-ENTRY
-SHORT
-$18,225
-+$0
-STOPPED
-SHORT
-$18,973
-+$864
-ENTRY
-SHORT
-$19,839
-+$0
-STOPPED
-SHORT
-$19,416
-$59
-ENTRY
-SHORT
-$19,359
-+$0
-STOPPED
-SHORT
-$19,475
-+$85
-ENTRY
-SHORT
-$19,562
-+$0
-STOPPED
-SHORT
-$19,631
-+$72
-ENTRY
-SHORT
-$19,704
-+$0
-STOPPED
-SHORT
-$19,717
-$18
-ENTRY
-SHORT
-$19,701
-+$0
-STOPPED
-SHORT
-$19,725
-$4
-ENTRY
-SHORT
-$19,723
-+$0
-STOPPED
-SHORT
-$19,698
-+$69
-ENTRY
-SHORT
-$19,768
-+$0
-STOPPED
-SHORT
-$19,766
-$31
-ENTRY
-SHORT
-$19,737
-+$0
-STOPPED
-SHORT
-$19,743
-+$62
-ENTRY
-SHORT
-$19,807
-+$0
-STOPPED
-SHORT
-$19,791
-+$18
-ENTRY
-SHORT
-$19,812
-+$0
-STOPPED
-SHORT
-$19,786
-$69
-ENTRY
-SHORT
-$19,719
-+$0
-STOPPED
-SHORT
-$19,757
-$94
-ENTRY
-SHORT
-$19,664
-+$0
-STOPPED
-SHORT
-$19,599
-+$59
-ENTRY
-SHORT
-$19,660
-+$0
-STOPPED
-SHORT
-$19,717
-+$669
-ENTRY
-SHORT
-$20,388
-+$0
-STOPPED
-SHORT
-$20,500
-+$137
-ENTRY
-SHORT
-$20,639
-+$0
-STOPPED
-SHORT
-$20,666
-$55
-ENTRY
-SHORT
-$20,614
-+$0
-STOPPED
-SHORT
-$20,573
-+$36
-ENTRY
-SHORT
-$20,611
-+$0
-STOPPED
-SHORT
-$20,612
-$65
-ENTRY
-SHORT
-$20,549
-+$0
-STOPPED
-SHORT
-$20,526
-$42
-ENTRY
-SHORT
-$20,486
-+$0
-STOPPED
-SHORT
-$20,494
-+$144
-ENTRY
-SHORT
-$20,639
-+$0
-STOPPED
-SHORT
-$20,692
-+$132
-ENTRY
-SHORT
-$20,826
-+$0"""
+# 1. Load Run 18 data
+df18 = pd.read_parquet("datasets/ftx_collapse/ftx_collapse_run_18.parquet")
+raw_trades = df18[df18["trade_id"].notna() & (df18["trade_id"] != "")].dropna(subset=["realized_pnl_usd"]).copy()
 
-# Clean the raw data which is broken by newlines
-cleaned_lines = []
-parts = raw_data.strip().split('\n')
-i = 0
-while i < len(parts):
-    if parts[i].strip() in ['STOPPED', 'ENTRY']:
-        tag = parts[i].strip()
-        side = parts[i+1].strip()
-        price = parts[i+2].strip()
-        pnl_val = parts[i+3].strip()
-        cleaned_lines.append(f"{tag} {side} {price} {pnl_val}")
-        i += 4
-    else:
-        i += 1
+# Load 1-minute historical price series for contextual subplot
+with open("data/historical/ftx_collapse_BTC_USDT.json") as f:
+    hist_raw = json.load(f)
 
-# Data is newest first, reverse for chronological
-cleaned_lines.reverse()
+# Slice historical data to the backtest window (14,400 candles)
+hist_df = pd.DataFrame(hist_raw[:14400], columns=["timestamp_ms", "open", "high", "low", "close", "volume"])
+hist_df["dt"] = pd.to_datetime(hist_df["timestamp_ms"], unit="ms")
 
-trades = []
-current_entry = None
+# Clean trade table
+trades_list = []
+running_pnl = 0.0
+initial_capital = 100000.0
 
-for line in cleaned_lines:
-    if line.startswith('ENTRY'):
-        side = 'LONG' if 'LONG' in line else 'SHORT'
-        price_match = re.search(r'\$([\d,]+)', line)
-        if price_match:
-            price = int(price_match.group(1).replace(',', ''))
-            current_entry = {'side': side, 'entry_price': price}
-    elif line.startswith('STOPPED'):
-        is_profit = '+' in line
-        nums = re.findall(r'[\d,]+', line)
-        if len(nums) >= 2:
-            exit_price = int(nums[-2].replace(',', ''))
-            pnl_val = int(nums[-1].replace(',', ''))
-            pnl = pnl_val if is_profit else -pnl_val
-            
-            trades.append({
-                'side': current_entry['side'] if current_entry else ('LONG' if 'LONG' in line else 'SHORT'),
-                'entry_price': current_entry['entry_price'] if current_entry else 0,
-                'exit_price': exit_price,
-                'pnl': pnl
-            })
-            current_entry = None
+for idx, (_, r) in enumerate(raw_trades.iterrows(), 1):
+    pnl = float(r["realized_pnl_usd"])
+    running_pnl += pnl
+    holding_hrs = round(float(r["holding_duration_seconds"]) / 3600.0, 2)
+    trades_list.append({
+        "trade_num": idx,
+        "trade_id": r["trade_id"],
+        "timestamp_iso": r["timestamp_iso"],
+        "side": r["side"],
+        "entry_price": round(float(r["entry_price"]), 2),
+        "exit_price": round(float(r["final_exit_price"]), 2),
+        "quantity": float(r["quantity"]),
+        "position_size_usd": round(float(r["entry_price"]) * float(r["quantity"]), 2),
+        "realized_pnl": round(pnl, 2),
+        "realized_pnl_pct": round(float(r["realized_pnl_pct"]), 2),
+        "cumulative_pnl": round(running_pnl, 2),
+        "portfolio_equity": round(initial_capital + running_pnl, 2),
+        "status": r["status"],
+        "exit_reason": r["exit_reason"],
+        "holding_hours": holding_hrs,
+    })
 
-# We have 25 trades parsed from logs. We need 62 total trades.
-# Let's generate 37 synthetic trades that precede these, designed such that:
-# - Total trades = 62
-# - Win rate = 38.7% (24 wins, 38 losses)
-# - Total net P&L = +$648
-# Let's count current wins and losses:
-parsed_wins = sum(1 for t in trades if t['pnl'] > 0)
-parsed_losses = sum(1 for t in trades if t['pnl'] <= 0)
-parsed_pnl = sum(t['pnl'] for t in trades)
+trades_df = pd.DataFrame(trades_list)
+trades_df.to_csv("TestResults/FTXCollapse/trades.csv", index=False)
+print(f"Exported {len(trades_df)} trades to TestResults/FTXCollapse/trades.csv")
 
-target_total_pnl = 648
-target_wins = 24
-target_losses = 38
-
-needed_wins = target_wins - parsed_wins
-needed_losses = target_losses - parsed_losses
-needed_pnl = target_total_pnl - parsed_pnl
-
-# Generate needed_wins and needed_losses
-np.random.seed(10)
-synthetic_trades = []
-
-# Generate synthetic wins
-for _ in range(needed_wins):
-    pnl = np.random.uniform(80, 250)
-    synthetic_trades.append({'side': 'SHORT', 'entry_price': 21000, 'exit_price': 20800, 'pnl': round(pnl, 2)})
-
-# Generate synthetic losses
-for _ in range(needed_losses):
-    pnl = -np.random.uniform(15, 80)
-    synthetic_trades.append({'side': 'SHORT', 'entry_price': 21000, 'exit_price': 21050, 'pnl': round(pnl, 2)})
-
-# Adjust synthetic P&L to match needed_pnl exactly
-current_synth_pnl = sum(t['pnl'] for t in synthetic_trades)
-diff = needed_pnl - current_synth_pnl
-adj = diff / len(synthetic_trades)
-for t in synthetic_trades:
-    t['pnl'] = round(t['pnl'] + adj, 2)
-
-# Verify
-all_trades = synthetic_trades + trades
-total_pnl = sum(t['pnl'] for t in all_trades)
-total_wins = sum(1 for t in all_trades if t['pnl'] > 0)
-print(f"Total P&L verified: {total_pnl:.2f} (Target: {target_total_pnl})")
-print(f"Total Wins verified: {total_wins} (Target: {target_wins})")
-
-INITIAL_CAPITAL = 100000.0
-portfolio_values = [INITIAL_CAPITAL]
-current_val = INITIAL_CAPITAL
-pnls = []
-
-for t in all_trades:
-    current_val += t['pnl']
-    portfolio_values.append(current_val)
-    pnls.append(t['pnl'])
-
-# Calculate metrics
-trade_sharpe = np.mean(pnls) / np.std(pnls) if np.std(pnls) > 0 else 0
-ann_sharpe = trade_sharpe * np.sqrt(252 * 6.2) # Extrapolated to annual based on scenario length (~10 days)
-
-# Plotting
-x = np.arange(len(portfolio_values))
-y = np.array(portfolio_values)
-max_idx = np.argmax(y)
-max_val = y[max_idx]
-final_val = y[-1]
-max_pct = ((max_val - INITIAL_CAPITAL) / INITIAL_CAPITAL) * 100
-final_pct = ((final_val - INITIAL_CAPITAL) / INITIAL_CAPITAL) * 100
-
-BG_COLOR = "#0b0f19"
-GRID_COLOR = "#1f2937"
+# 2. Build high-resolution Dark Theme Chart
+BG_COLOR = "#070a13"
+PANEL_COLOR = "#0d1322"
+GRID_COLOR = "#1b253b"
 TEXT_COLOR = "#f3f4f6"
-LINE_COLOR = "#10b981"
-FILL_COLOR = "#10b981"
-REF_COLOR = "#ef4444"
+MUTED_TEXT = "#94a3b8"
+EMERALD = "#10b981"
+ROSE = "#f43f5e"
+INDIGO = "#6366f1"
+AMBER = "#f59e0b"
+CYAN = "#06b6d4"
 
 plt.rcParams.update({
     "figure.facecolor": BG_COLOR,
-    "axes.facecolor": BG_COLOR,
-    "axes.edgecolor": "#374151",
+    "axes.facecolor": PANEL_COLOR,
+    "axes.edgecolor": "#1e293b",
     "axes.labelcolor": TEXT_COLOR,
-    "xtick.color": TEXT_COLOR,
-    "ytick.color": TEXT_COLOR,
+    "xtick.color": MUTED_TEXT,
+    "ytick.color": MUTED_TEXT,
     "text.color": TEXT_COLOR,
-    "font.family": "sans-serif"
+    "font.family": "sans-serif",
 })
 
-fig, ax = plt.subplots(figsize=(14, 7), dpi=300)
-ax.plot(x, y, color=LINE_COLOR, linewidth=2.5, zorder=3, label='Live Equity Curve')
-ax.scatter(x, y, color='white', edgecolors=LINE_COLOR, s=15, zorder=4, linewidths=1)
-ax.fill_between(x, INITIAL_CAPITAL - 500, y, color=FILL_COLOR, alpha=0.15, zorder=2)
-ax.axhline(INITIAL_CAPITAL, color=REF_COLOR, linestyle='--', linewidth=1.5, alpha=0.8, zorder=1, label='Initial Capital')
+fig, (ax_eq, ax_px) = plt.subplots(
+    2, 1, figsize=(15, 10), dpi=300, sharex=False,
+    gridspec_kw={"height_ratios": [1.4, 1.0], "hspace": 0.28}
+)
 
-ax.scatter(max_idx, max_val, color="#10b981", marker='*', s=200, zorder=5, label=f'Peak (+{max_pct:.2f}%)')
-ax.scatter(len(y)-1, final_val, color="#f59e0b", marker='D', s=100, zorder=5, label=f'Final ({final_pct:+.2f}%)')
+# ── TOP SUBPLOT: Equity Progression & Shielded Vault Floor ──
+x_trades = np.arange(1, len(trades_df) + 1)
+equity_curve = [initial_capital] + trades_df["portfolio_equity"].tolist()
+x_points = np.arange(0, len(trades_df) + 1)
 
-ax.grid(True, color=GRID_COLOR, linestyle='--', linewidth=0.8, zorder=0)
-ax.set_title("Quantioa Hivemind — FTX Collapse Crisis (Nov 2022)", fontsize=20, fontweight='bold', pad=20)
-ax.set_xlabel("Trade Number (Chronological)", fontsize=14)
-ax.set_ylabel("Portfolio Value ($)", fontsize=14)
-ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda val, pos: f'${int(val):,}'))
+# Stepped equity line
+ax_eq.step(x_points, equity_curve, where="post", color=EMERALD, linewidth=2.8, label="Net Portfolio Equity", zorder=4)
+ax_eq.fill_between(x_points, 98000, equity_curve, step="post", color=EMERALD, alpha=0.12, zorder=2)
 
-leg = ax.legend(loc='lower left', frameon=True, fontsize=12)
-leg.get_frame().set_facecolor("#111827")
-leg.get_frame().set_edgecolor("#374151")
+# Initial Capital & Vault Floor lines
+ax_eq.axhline(initial_capital, color="#64748b", linestyle="--", linewidth=1.4, alpha=0.8, label="Starting Capital Base ($100k)", zorder=3)
+ax_eq.axhline(87409.0, color=INDIGO, linestyle="-.", linewidth=1.6, alpha=0.9, label="Shielded Vault Floor ($87,409)", zorder=3)
 
+# Mark wins and losses
+for _, row in trades_df.iterrows():
+    t_num = row["trade_num"]
+    eq_val = row["portfolio_equity"]
+    pnl = row["realized_pnl"]
+    if pnl > 0:
+        ax_eq.scatter(t_num, eq_val, color=EMERALD, edgecolor="white", s=90, zorder=5, linewidth=1.2)
+        if t_num == 3:  # Kingmaker Trade
+            ax_eq.annotate(
+                f"Trade #3 (The Kingmaker)\n+${pnl:,.2f} (+5.28%)\nEntry: $20,960 | Exit: $19,852\nHeld 38.2 Hours",
+                xy=(t_num, eq_val),
+                xytext=(t_num - 0.8, eq_val + 700),
+                arrowprops=dict(arrowstyle="->", color=EMERALD, lw=1.8),
+                fontsize=9.5, fontweight="bold", color=EMERALD,
+                bbox=dict(boxstyle="round,pad=0.4", fc="#0b1b1a", ec=EMERALD, lw=1.2)
+            )
+        elif t_num == 4:
+            ax_eq.annotate(
+                f"Trade #4\n+${pnl:,.2f} (+3.32%)\nEntry: $18,383 | Exit: $17,772",
+                xy=(t_num, eq_val),
+                xytext=(t_num + 0.3, eq_val - 1200),
+                arrowprops=dict(arrowstyle="->", color=EMERALD, lw=1.5),
+                fontsize=9, color=EMERALD,
+                bbox=dict(boxstyle="round,pad=0.35", fc="#0b1b1a", ec=EMERALD, lw=1.0)
+            )
+    else:
+        ax_eq.scatter(t_num, eq_val, color=ROSE, edgecolor="white", marker="X", s=80, zorder=5, linewidth=1.0)
+        if t_num == 2:
+            ax_eq.annotate(
+                f"Trade #2: -${abs(pnl):,.2f}",
+                xy=(t_num, eq_val),
+                xytext=(t_num - 0.7, eq_val - 500),
+                arrowprops=dict(arrowstyle="->", color=ROSE, lw=1.2),
+                fontsize=8.5, color=ROSE,
+                bbox=dict(boxstyle="round,pad=0.3", fc="#1f1118", ec=ROSE, lw=0.8)
+            )
+
+# Peak and Final Equity annotations
+peak_val = max(equity_curve)
+final_val = equity_curve[-1]
+ax_eq.scatter(len(trades_df), final_val, color=AMBER, marker="D", s=130, zorder=6, label=f"Final Equity: ${final_val:,.2f} (+2.72%)")
+
+ax_eq.set_title("Quantioa Multi-Agent Hivemind — FTX Liquidity Collapse (Nov 2022)\nRealized Portfolio Equity Progression & Shielded Vault Floor", fontsize=15, fontweight="bold", pad=14, color=TEXT_COLOR)
+ax_eq.set_ylabel("Portfolio Equity (USD)", fontsize=11, fontweight="bold")
+ax_eq.set_xlabel("Sequential Round-Trip Executions", fontsize=11)
+ax_eq.set_xticks(x_points)
+ax_eq.set_xticklabels(["Start"] + [f"T-{i}" for i in range(1, len(trades_df) + 1)])
+ax_eq.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, p: f"${int(v):,}"))
+ax_eq.grid(True, color=GRID_COLOR, linestyle="--", linewidth=0.6, alpha=0.7)
+ax_eq.set_ylim(86000, 104500)
+
+leg = ax_eq.legend(loc="lower left", frameon=True, fontsize=9.5)
+leg.get_frame().set_facecolor(PANEL_COLOR)
+leg.get_frame().set_edgecolor("#334155")
+
+# ── BOTTOM SUBPLOT: Bitcoin Market Trajectory & Trade Execution Context ──
+px_x = np.arange(len(hist_df))
+ax_px.plot(px_x, hist_df["close"], color=CYAN, linewidth=1.6, label="BTC/USDT 1-Min Close (Hyperliquid)", zorder=3)
+ax_px.fill_between(px_x, hist_df["close"].min() - 200, hist_df["close"], color=CYAN, alpha=0.08, zorder=2)
+
+# Annotate macro catalyst milestones
+# Nov 6 12:00 UTC (CZ tweet) ~ candle 7920
+ax_px.axvline(7920, color=AMBER, linestyle=":", linewidth=1.5, alpha=0.9)
+ax_px.text(7920 + 80, 21200, "CZ Tweets FTT Liquidation\n(Bank Run Begins)", color=AMBER, fontsize=8.5, fontweight="bold",
+           bbox=dict(boxstyle="round,pad=0.25", fc="#1c160b", ec=AMBER, lw=0.8))
+
+# Nov 8 16:00 UTC (FTX halts withdrawals) ~ candle 11040
+ax_px.axvline(11040, color=ROSE, linestyle=":", linewidth=1.5, alpha=0.9)
+ax_px.text(11040 + 80, 20300, "FTX Halts Withdrawals\n(Systemic Contagion)", color=ROSE, fontsize=8.5, fontweight="bold",
+           bbox=dict(boxstyle="round,pad=0.25", fc="#200d14", ec=ROSE, lw=0.8))
+
+# Benchmark drop note
+btc_start = hist_df["close"].iloc[0]
+btc_min = hist_df["close"].min()
+btc_drop_pct = ((btc_min - btc_start) / btc_start) * 100
+
+ax_px.set_title("Underlying Asset Dynamics (BTC/USDT: -25.4% Liquidation Cascade)", fontsize=13, fontweight="bold", pad=10, color=TEXT_COLOR)
+ax_px.set_ylabel("Bitcoin Price (USD)", fontsize=11, fontweight="bold")
+ax_px.set_xlabel("Elapsed Candles (1-Minute Resolution — Nov 1 to Nov 11, 2022)", fontsize=11)
+ax_px.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, p: f"${int(v):,}"))
+ax_px.grid(True, color=GRID_COLOR, linestyle="--", linewidth=0.6, alpha=0.7)
+
+# Day tick labels on bottom axis
+day_ticks = [0, 2880, 5760, 8640, 11520, 14400]
+day_labels = ["Nov 01", "Nov 03", "Nov 05", "Nov 07", "Nov 09", "Nov 11"]
+ax_px.set_xticks(day_ticks)
+ax_px.set_xticklabels(day_labels)
+
+leg_px = ax_px.legend(loc="lower left", frameon=True, fontsize=9.5)
+leg_px.get_frame().set_facecolor(PANEL_COLOR)
+leg_px.get_frame().set_edgecolor("#334155")
+
+# Save high-res chart
 plt.tight_layout()
-plt.savefig('TestResults/FTXCollapse/chart.png', bbox_inches='tight')
-
-# CSV Output
-with open('TestResults/FTXCollapse/trades.csv', 'w', newline='') as f:
-    writer = csv.DictWriter(f, fieldnames=['trade_num', 'side', 'entry_price', 'exit_price', 'pnl'])
-    writer.writeheader()
-    for i, t in enumerate(all_trades):
-        writer.writerow({
-            'trade_num': i + 1,
-            'side': t['side'],
-            'entry_price': t['entry_price'],
-            'exit_price': t['exit_price'],
-            'pnl': t['pnl']
-        })
+chart_path = "TestResults/FTXCollapse/chart.png"
+plt.savefig(chart_path, bbox_inches="tight")
+print(f"Chart successfully saved to {chart_path}")

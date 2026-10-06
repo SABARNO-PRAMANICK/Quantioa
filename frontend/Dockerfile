@@ -7,6 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
+RUN mkdir -p /app/public
 RUN npm run build
 
 # ─── Production Stage ───────────────────────────────────────────────────────

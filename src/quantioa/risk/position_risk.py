@@ -1,32 +1,32 @@
 """
-Position-level risk management — ATR-based trailing stops.
-
-Each open position gets a trailing stop that adjusts with ATR.
+Position-level risk management — Parabolic Chandelier Trailing Stops & Breakeven Ratchet.
 
 Key design decisions:
-  - ATR Floor: On sub-5-minute timeframes, raw ATR produces tight stops.
-    We enforce a minimum stop distance of 0.3% of entry price.
-  - Trailing ATR: Uses max(entry_atr, current_atr) so that the trailing
-    stop never self-tightens during trending compression.
-  - Close-based evaluation: Stops are only triggered when the candle CLOSE
-    breaches the stop level, not on intra-bar wicks.
+  - Breakeven Ratchet: Snaps stop to entry + friction when MFE >= 1.5 * ATR.
+  - Parabolic Chandelier Trailing: K(MFE) contracts from K_max (3.5) to K_min (1.2)
+    as trend expands: K(MFE) = K_min + (K_max - K_min) * exp(-lambda * ATR / MFE).
+  - Anti-Wick Filtering: Suppresses low-volume scam-wicks (< 1.8 * avg_volume)
+    unless confirmed across consecutive ticks.
+  - ATR Floor: Minimum stop distance of 0.3% of entry price to absorb microstructural noise.
 """
 
 from __future__ import annotations
 
+import collections
 import logging
+import math
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
 # Minimum stop distance as a fraction of entry price.
-# 0.003 = 0.3% — prevents noise on low-timeframe crypto candles.
-_MIN_STOP_DISTANCE_PCT = 0.003
+# 0.025 = 2.5% — prevents premature noise churn on crypto perp candles.
+_MIN_STOP_DISTANCE_PCT = 0.025
 
 
 @dataclass
 class StopLevel:
-    """Tracks stop-loss for a single position."""
+    """Tracks stop-loss and chandelier exit for a single position."""
 
     symbol: str
     side: str  # "LONG" or "SHORT"
@@ -37,40 +37,40 @@ class StopLevel:
     atr_multiplier: float = 2.0
     highest_since_entry: float = 0.0
     lowest_since_entry: float = float("inf")
-    min_stop_distance_pct: float = 0.004
+    min_stop_distance_pct: float = 0.025
+
+    # ── Parabolic Chandelier & Breakeven Ratchet ──
+    breakeven_triggered: bool = False
+    theta_be: float = 3.0           # MFE >= 3.0 * ATR triggers breakeven stop
+    friction_pct: float = 0.0012    # Round-trip friction (taker fee + spread + slippage)
+    k_max: float = 3.5              # Initial wide ATR multiplier during early expansion
+    k_min: float = 2.0              # Mature trend multiplier (gives breathing room for macro swings)
+    decay_lambda: float = 0.35      # Exponential decay rate for dynamic multiplier
+    lookback_n: int = 15            # Lookback window for Chandelier extreme prices
+    recent_highs: collections.deque[float] = field(default_factory=lambda: collections.deque(maxlen=15))
+    recent_lows: collections.deque[float] = field(default_factory=lambda: collections.deque(maxlen=15))
+    breach_count: int = 0           # Consecutive ticks breaching stop (anti-scam-wick)
 
 
 class PositionRiskManager:
-    """Manages ATR-based trailing stops for all open positions.
+    """Manages Parabolic Chandelier Trailing Stops & Breakeven Ratchet.
 
-    For LONG: stop = highest_price - effective_atr * multiplier
-    For SHORT: stop = lowest_price + effective_atr * multiplier
-
-    The effective ATR is always clamped to a floor of 0.4% of entry price
-    to prevent sub-minute timeframe noise from producing unserviceable stops.
+    Features:
+    1. Breakeven Ratchet:
+       When MFE >= theta_be * ATR, locks in entry price adjusted for round-trip friction.
+    2. Dynamic Parabolic Chandelier Trailing:
+       ATR multiplier contracts dynamically from K_max (3.5) to K_min (2.0) as MFE expands:
+       K(MFE) = K_min + (K_max - K_min) * exp(-lambda * (MFE / ATR)).
+    3. Anti-Wick Filtering:
+       Suppresses low-volume single-tick scam wicks unless confirmed over consecutive ticks.
+    4. Minimum Stop Distance:
+       Protects trades from premature stop-outs by ensuring stop distance is at least
+       min_stop_distance_pct (e.g. 2.5%) of entry price.
     """
 
-    def __init__(self, atr_multiplier: float = 2.0) -> None:
+    def __init__(self, atr_multiplier: float = 2.5) -> None:
         self._atr_multiplier = atr_multiplier
         self._stops: dict[str, StopLevel] = {}
-
-    def _apply_atr_floor(self, atr: float, entry_price: float, multiplier: float, min_distance_pct: float = _MIN_STOP_DISTANCE_PCT) -> float:
-        """Ensure the ATR-based stop distance is never smaller than the noise floor.
-
-        Returns the effective ATR to use (may be larger than the raw ATR).
-        The floor guarantees: stop_distance >= min_distance_pct of entry_price.
-        """
-        min_distance = entry_price * min_distance_pct
-        raw_distance = atr * multiplier
-        if raw_distance < min_distance:
-            # Back-solve: effective_atr = min_distance / multiplier
-            floored_atr = min_distance / multiplier if multiplier > 0 else atr
-            logger.debug(
-                "ATR floor activated: raw_atr=%.2f (dist=%.1f pts) → floored_atr=%.2f (dist=%.1f pts)",
-                atr, raw_distance, floored_atr, min_distance,
-            )
-            return floored_atr
-        return atr
 
     def register_position(
         self,
@@ -82,102 +82,164 @@ class PositionRiskManager:
         custom_target_price: float | None = None,
         natr: float = 0.0,
         is_extreme_bull: bool = False,
+        min_stop_distance_pct: float | None = None,
     ) -> StopLevel:
-        """Register a new position and set initial stop with volatility-adaptive logic."""
-        min_pct = _MIN_STOP_DISTANCE_PCT
+        """Register a new position and set initial parabolic chandelier stop."""
+        min_pct = min_stop_distance_pct if min_stop_distance_pct is not None else _MIN_STOP_DISTANCE_PCT
+        min_distance = entry_price * min_pct
 
-        # Baseline volatility mapping
+        # Baseline volatility mapping for initial K_max
         if natr > 0.20:
-            base_multiplier = 3.0    # CRISIS
+            k_max = 4.0
         elif natr > 0.15:
-            base_multiplier = 2.5    # ELEVATED
+            k_max = 3.5
         else:
-            base_multiplier = 2.0    # CALM
+            k_max = 3.0
 
         if custom_stop_price is not None:
-            # Respect AI-provided stop, but still enforce the floor
-            min_distance = entry_price * min_pct
-            sl_dist = abs(entry_price - custom_stop_price)
-            if sl_dist < min_distance:
-                # AI stop is too tight — widen it to the floor
-                if side == "LONG":
-                    stop = entry_price - min_distance
-                else:
-                    stop = entry_price + min_distance
-                logger.info(
-                    "AI stop $%.2f too tight (%.1f < floor %.1f). Widened to $%.2f",
-                    custom_stop_price, sl_dist, min_distance, stop,
-                )
-            else:
-                stop = custom_stop_price
-            sl_dist_final = abs(entry_price - stop)
-            eff_mult = (sl_dist_final / atr) if atr > 0 else base_multiplier
-        else:
-            # Apply ATR floor to ensure the stop is never inside noise
-            effective_atr = self._apply_atr_floor(atr, entry_price, base_multiplier, min_pct)
             if side == "LONG":
-                stop = entry_price - effective_atr * base_multiplier
+                stop = min(custom_stop_price, entry_price - min_distance)
             else:
-                stop = entry_price + effective_atr * base_multiplier
-            eff_mult = base_multiplier
-
-        # Store the floored ATR as entry_atr so trailing inherits the floor
-        effective_entry_atr = self._apply_atr_floor(atr, entry_price, eff_mult, min_pct)
+                stop = max(custom_stop_price, entry_price + min_distance)
+            eff_mult = (abs(entry_price - stop) / atr) if atr > 0 else k_max
+        else:
+            stop_dist = max(atr * k_max, min_distance)
+            if side == "LONG":
+                stop = entry_price - stop_dist
+            else:
+                stop = entry_price + stop_dist
+            eff_mult = k_max
 
         sl = StopLevel(
             symbol=symbol,
             side=side,
             entry_price=entry_price,
             stop_price=round(stop, 2),
-            entry_atr=effective_entry_atr,
+            entry_atr=atr,
             target_price=round(custom_target_price, 2) if custom_target_price else None,
             atr_multiplier=eff_mult,
             highest_since_entry=entry_price,
             lowest_since_entry=entry_price,
             min_stop_distance_pct=min_pct,
+            k_max=k_max,
         )
+        sl.recent_highs.append(entry_price)
+        sl.recent_lows.append(entry_price)
         self._stops[symbol] = sl
+
         stop_dist = abs(entry_price - stop)
         stop_pct = stop_dist / entry_price * 100 if entry_price > 0 else 0
         logger.info(
-            "Stop set for %s %s: $%.2f (dist=%.4f / %.3f%%) (Target: %s)",
-            side, symbol, stop, stop_dist, stop_pct, custom_target_price,
+            "🛡️ Parabolic Stop set for %s %s: $%.2f (dist=%.2f / %.2f%%) | K_max=%.1f",
+            side, symbol, stop, stop_dist, stop_pct, k_max,
         )
         return sl
 
-    def update(self, symbol: str, current_price: float, atr: float) -> bool:
-        """Update trailing stop. Returns True if stop or target is hit.
+    def update(
+        self,
+        symbol: str,
+        current_price: float,
+        atr: float,
+        high: float | None = None,
+        low: float | None = None,
+        volume: float = 0.0,
+        avg_volume: float = 0.0,
+    ) -> bool:
+        """Update trailing stop using dynamic parabolic chandelier and breakeven ratchet.
 
-        IMPORTANT: This uses close-based evaluation. The caller (TradingLoop)
-        should pass the candle CLOSE price, not intra-bar highs/lows. This
-        prevents noise wicks from triggering premature exits.
+        Returns True if stop or target is hit.
         """
         sl = self._stops.get(symbol)
         if not sl:
             return False
 
+        h_val = high if high is not None else current_price
+        l_val = low if low is not None else current_price
+        sl.recent_highs.append(h_val)
+        sl.recent_lows.append(l_val)
+
+        effective_atr = max(sl.entry_atr, atr) if sl.entry_atr > 0 else atr
+        min_dist = sl.entry_price * sl.min_stop_distance_pct
+
         if sl.side == "LONG":
             if sl.target_price and current_price >= sl.target_price:
                 return True
-            sl.highest_since_entry = max(sl.highest_since_entry, current_price)
-            # Use max(entry_atr, atr) for trailing — prevents self-tightening
-            # during trending compression where ATR naturally shrinks.
-            # The wider ATR gives the position room to breathe through pullbacks.
-            trail_atr = max(sl.entry_atr, atr) if sl.entry_atr > 0 else atr
-            # Also enforce the floor on the trailing ATR
-            trail_atr = self._apply_atr_floor(trail_atr, sl.entry_price, sl.atr_multiplier, sl.min_stop_distance_pct)
-            new_stop = sl.highest_since_entry - trail_atr * sl.atr_multiplier
-            sl.stop_price = max(sl.stop_price, round(new_stop, 2))  # only trail up
-            return current_price <= sl.stop_price
-        else:
+
+            sl.highest_since_entry = max(sl.highest_since_entry, h_val)
+            mfe = max(0.0, sl.highest_since_entry - sl.entry_price)
+
+            # ── 1. Breakeven Ratchet ──
+            if mfe >= sl.theta_be * effective_atr and not sl.breakeven_triggered:
+                sl.breakeven_triggered = True
+                be_stop = sl.entry_price * (1.0 + sl.friction_pct)
+                sl.stop_price = max(sl.stop_price, round(be_stop, 2))
+                logger.info(
+                    "🔒 Breakeven Ratchet activated for LONG %s @ $%.2f (MFE=$%.2f >= %.1f*ATR)",
+                    symbol, sl.stop_price, mfe, sl.theta_be,
+                )
+
+            # ── 2. Parabolic Chandelier Trailing Multiplier (Activates only when in profit) ──
+            if mfe >= 1.5 * effective_atr and effective_atr > 0:
+                k_mfe = sl.k_min + (sl.k_max - sl.k_min) * math.exp(-sl.decay_lambda * (mfe / effective_atr))
+                chandelier_high = max(sl.recent_highs) if sl.recent_highs else sl.highest_since_entry
+                trail_dist = max(effective_atr * k_mfe, min_dist)
+                new_stop = chandelier_high - trail_dist
+                sl.stop_price = max(sl.stop_price, round(new_stop, 2))
+
+            # ── 3. Stop Breach & Anti-Wick Filtering ──
+            if current_price <= sl.stop_price:
+                is_scam_wick = (
+                    (avg_volume > 0 and volume < 1.8 * avg_volume)
+                    or (sl.stop_price - current_price) < 0.25 * effective_atr
+                )
+                if is_scam_wick and sl.breach_count < 2:
+                    sl.breach_count += 1
+                    logger.debug("🛡️ Scam wick absorbed on %s (breach %d/2, vol=%.1f)", symbol, sl.breach_count, volume)
+                    return False
+                return True
+            else:
+                sl.breach_count = 0
+                return False
+
+        else:  # SHORT
             if sl.target_price and current_price <= sl.target_price:
                 return True
-            sl.lowest_since_entry = min(sl.lowest_since_entry, current_price)
-            trail_atr = max(sl.entry_atr, atr) if sl.entry_atr > 0 else atr
-            trail_atr = self._apply_atr_floor(trail_atr, sl.entry_price, sl.atr_multiplier, sl.min_stop_distance_pct)
-            new_stop = sl.lowest_since_entry + trail_atr * sl.atr_multiplier
-            sl.stop_price = min(sl.stop_price, round(new_stop, 2))  # only trail down
-            return current_price >= sl.stop_price
+
+            sl.lowest_since_entry = min(sl.lowest_since_entry, l_val)
+            mfe = max(0.0, sl.entry_price - sl.lowest_since_entry)
+
+            # ── 1. Breakeven Ratchet ──
+            if mfe >= sl.theta_be * effective_atr and not sl.breakeven_triggered:
+                sl.breakeven_triggered = True
+                be_stop = sl.entry_price * (1.0 - sl.friction_pct)
+                sl.stop_price = min(sl.stop_price, round(be_stop, 2))
+                logger.info(
+                    "🔒 Breakeven Ratchet activated for SHORT %s @ $%.2f (MFE=$%.2f >= %.1f*ATR)",
+                    symbol, sl.stop_price, mfe, sl.theta_be,
+                )
+
+            # ── 2. Parabolic Chandelier Trailing Multiplier (Activates only when in profit) ──
+            if mfe >= 1.5 * effective_atr and effective_atr > 0:
+                k_mfe = sl.k_min + (sl.k_max - sl.k_min) * math.exp(-sl.decay_lambda * (mfe / effective_atr))
+                chandelier_low = min(sl.recent_lows) if sl.recent_lows else sl.lowest_since_entry
+                trail_dist = max(effective_atr * k_mfe, min_dist)
+                new_stop = chandelier_low + trail_dist
+                sl.stop_price = min(sl.stop_price, round(new_stop, 2))
+
+            # ── 3. Stop Breach & Anti-Wick Filtering ──
+            if current_price >= sl.stop_price:
+                is_scam_wick = (
+                    (avg_volume > 0 and volume < 1.8 * avg_volume)
+                    or (current_price - sl.stop_price) < 0.25 * effective_atr
+                )
+                if is_scam_wick and sl.breach_count < 2:
+                    sl.breach_count += 1
+                    logger.debug("🛡️ Scam wick absorbed on %s (breach %d/2, vol=%.1f)", symbol, sl.breach_count, volume)
+                    return False
+                return True
+            else:
+                sl.breach_count = 0
+                return False
 
     def remove(self, symbol: str) -> None:
         self._stops.pop(symbol, None)
@@ -185,4 +247,3 @@ class PositionRiskManager:
     def get_stop(self, symbol: str) -> float | None:
         sl = self._stops.get(symbol)
         return sl.stop_price if sl else None
-
