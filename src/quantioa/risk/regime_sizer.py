@@ -19,6 +19,7 @@ The cross-product maps to a unified aggressiveness profile that controls:
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from enum import Enum
 
@@ -203,30 +204,48 @@ class RegimeAdaptiveSizer:
         self,
         cycle: MarketCycle,
         vol_regime: VolatilityRegime,
+        direction: str = "BUY",
     ) -> RegimeSizingParams:
         """Look up the aggressiveness profile for the given market state.
+
+        For crypto perpetuals, both LONG (in MARKUP) and SHORT (in MARKDOWN)
+        are high-conviction trend-following operations that deploy full capital.
 
         Args:
             cycle: Current market cycle from RegimeDetector.
             vol_regime: Current volatility regime from VolatilityRegimeDetector.
+            direction: Proposed trade direction ("BUY"/"LONG" or "SELL"/"SHORT").
 
         Returns:
             RegimeSizingParams with concrete values for capital scaling,
             lot limits, and cooldown durations.
         """
-        # Look up in the cross-reference matrix
-        level = _MATRIX.get(cycle, {}).get(vol_regime, AggressivenessLevel.NORMAL)
+        is_short = direction.upper() in ("SELL", "SHORT")
+
+        if is_short and cycle == MarketCycle.MARKDOWN:
+            # Shorting in a markdown crash is trend-aligned (mirror of MARKUP for longs)
+            if vol_regime in (VolatilityRegime.HIGH_VOL, VolatilityRegime.EXTREME_VOL):
+                level = AggressivenessLevel.EXTREME_BULL
+            else:
+                level = AggressivenessLevel.BULL_AGGRESSIVE
+        elif is_short and cycle == MarketCycle.MARKUP:
+            # Shorting into a bull markup is counter-trend
+            level = AggressivenessLevel.CRISIS
+        else:
+            # Standard matrix lookup
+            level = _MATRIX.get(cycle, {}).get(vol_regime, AggressivenessLevel.NORMAL)
 
         # Track regime transitions for logging
         if self._last_level is not None and level != self._last_level:
             self._transition_count += 1
             logger.info(
-                "Regime transition #%d: %s → %s (cycle=%s, vol=%s)",
+                "Regime transition #%d: %s → %s (cycle=%s, vol=%s, dir=%s)",
                 self._transition_count,
                 self._last_level.value,
                 level.value,
                 cycle.value,
                 vol_regime.value,
+                direction,
             )
         self._last_level = level
 
@@ -253,3 +272,55 @@ class RegimeAdaptiveSizer:
     def transition_count(self) -> int:
         """How many regime transitions have occurred."""
         return self._transition_count
+
+
+def compute_composite_regime_multiplier(
+    er: float,
+    hurst: float,
+    theta_er: float = 0.30,
+    theta_h: float = 0.52,
+    kappa_1: float = 10.0,
+    kappa_2: float = 12.0,
+) -> float:
+    """Computes non-linear Composite Regime Multiplier M_regime in [0.10, 1.0]."""
+    sig_er = 1.0 / (1.0 + math.exp(-kappa_1 * (er - theta_er)))
+    sig_h = 1.0 / (1.0 + math.exp(-kappa_2 * (hurst - theta_h)))
+    mult = sig_er * sig_h
+    return max(0.10, min(1.0, mult))
+
+
+def compute_anti_martingale_dampener(
+    consecutive_losses: int,
+    gamma_loss: float = 0.75,
+) -> float:
+    """Anti-Martingale loss dampener D(N_loss) = gamma_loss ^ N_loss."""
+    return gamma_loss ** max(0, consecutive_losses)
+
+
+def compute_drawdown_guard(
+    drawdown_pct: float,
+    dd_max: float = 15.0,
+    eta: float = 2.0,
+) -> float:
+    """Drawdown guard multiplier D_DD(t) = max(0, 1 - (DD(t) / DD_max) ^ eta)."""
+    if drawdown_pct <= 0:
+        return 1.0
+    if drawdown_pct >= dd_max:
+        return 0.0
+    return max(0.0, 1.0 - (drawdown_pct / dd_max) ** eta)
+
+
+def compute_final_risk_fraction(
+    active_kelly: float,
+    consecutive_losses: int,
+    drawdown_pct: float,
+    er: float,
+    hurst: float,
+) -> float:
+    """Combined dynamic position sizing fraction:
+    f_final = f_active * D(N_loss) * D_DD(t) * M_regime(ER, H)
+    """
+    d_loss = compute_anti_martingale_dampener(consecutive_losses)
+    d_dd = compute_drawdown_guard(drawdown_pct)
+    m_regime = compute_composite_regime_multiplier(er, hurst)
+    return max(0.01, active_kelly * d_loss * d_dd * m_regime)

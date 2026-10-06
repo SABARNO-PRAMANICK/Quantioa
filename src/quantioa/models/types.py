@@ -213,9 +213,11 @@ class IndicatorSnapshot:
     keltner_mid: float = 0.0
     keltner_lower: float = 0.0
 
-    # Volume
+    # Volume & Microstructure
     obv: float = 0.0
     vwap: float = 0.0
+    efficiency_ratio: float = 0.5
+    hurst_exponent: float = 0.5
 
     # Binary signals
     signal_price_above_sma20: int = 0

@@ -361,6 +361,7 @@ services:
     volumes:
       - ./data:/app/data:ro
       - ./src:/app/src:ro
+      - ./datasets:/app/datasets:rw
     depends_on:
       postgres:
         condition: service_healthy

@@ -310,3 +310,125 @@ class StreamingKeltnerChannel:
     def reset(self) -> None:
         self._ema.reset()
         self._atr.reset()
+
+
+class StreamingEfficiencyRatio:
+    """Kaufman's Efficiency Ratio (ER) — evaluates directional persistence.
+
+    ER = |P_t - P_{t-n}| / sum(|P_{t-i} - P_{t-i-1}|)
+    ER in [0, 1]. Values near 1.0 = clean trend; values near 0.0 = chop.
+    """
+
+    __slots__ = ("period", "_buffer", "_diffs", "_sum_diffs", "_value")
+
+    def __init__(self, period: int = 20) -> None:
+        self.period = period
+        self._buffer: collections.deque[float] = collections.deque(maxlen=period + 1)
+        self._diffs: collections.deque[float] = collections.deque(maxlen=period)
+        self._sum_diffs: float = 0.0
+        self._value: float = 0.5
+
+    def update(self, price: float) -> float:
+        if self._buffer:
+            diff = abs(price - self._buffer[-1])
+            if len(self._diffs) == self.period:
+                self._sum_diffs -= self._diffs[0]
+            self._diffs.append(diff)
+            self._sum_diffs += diff
+
+        self._buffer.append(price)
+
+        if len(self._buffer) > self.period and self._sum_diffs > 1e-9:
+            direction = abs(price - self._buffer[0])
+            self._value = min(1.0, max(0.0, direction / self._sum_diffs))
+        else:
+            self._value = 0.5
+        return self._value
+
+    @property
+    def value(self) -> float:
+        return self._value
+
+    @property
+    def ready(self) -> bool:
+        return len(self._buffer) > self.period
+
+    def reset(self) -> None:
+        self._buffer.clear()
+        self._diffs.clear()
+        self._sum_diffs = 0.0
+        self._value = 0.5
+
+
+class StreamingHurstExponent:
+    """Rescaled Range (R/S) Hurst Exponent over a rolling window.
+
+    H > 0.55: Persistent / Trending
+    0.45 <= H <= 0.55: Random Walk / Brownian Motion
+    H < 0.45: Mean-Reverting / Anti-persistent
+    """
+
+    __slots__ = ("window", "_prices", "_value")
+
+    def __init__(self, window: int = 100) -> None:
+        self.window = window
+        self._prices: collections.deque[float] = collections.deque(maxlen=window + 1)
+        self._value: float = 0.50
+
+    def update(self, price: float) -> float:
+        self._prices.append(price)
+        if len(self._prices) <= min(20, self.window):
+            return self._value
+
+        prices = list(self._prices)
+        w = len(prices) - 1
+        log_returns = []
+        for i in range(1, len(prices)):
+            if prices[i - 1] > 0 and prices[i] > 0:
+                log_returns.append(math.log(prices[i] / prices[i - 1]))
+            else:
+                log_returns.append(0.0)
+
+        n = len(log_returns)
+        if n < 10:
+            return self._value
+
+        mean_ret = sum(log_returns) / n
+        # Cumulative deviations
+        cum_dev = 0.0
+        min_dev = 0.0
+        max_dev = 0.0
+        sq_diff_sum = 0.0
+
+        for r in log_returns:
+            dev = r - mean_ret
+            cum_dev += dev
+            if cum_dev < min_dev:
+                min_dev = cum_dev
+            if cum_dev > max_dev:
+                max_dev = cum_dev
+            sq_diff_sum += dev * dev
+
+        r_range = max_dev - min_dev
+        s_std = math.sqrt(sq_diff_sum / n) if n > 0 else 0.0
+
+        if s_std > 1e-9 and r_range > 1e-9:
+            rs = r_range / s_std
+            if rs > 0 and n > 1:
+                h = math.log(rs) / math.log(n)
+                self._value = min(0.95, max(0.05, h))
+
+        return self._value
+
+    @property
+    def value(self) -> float:
+        return self._value
+
+    @property
+    def ready(self) -> bool:
+        return len(self._prices) >= self.window
+
+    def reset(self) -> None:
+        self._prices.clear()
+        self._value = 0.50
+

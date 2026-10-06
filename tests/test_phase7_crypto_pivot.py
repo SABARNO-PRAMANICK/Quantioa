@@ -129,6 +129,17 @@ async def test_zscore_wake():
     assert queue.qsize() > 0
 
 def test_docker_compose():
+    import shutil
+    import yaml
+
+    with open("docker-compose.yml") as f:
+        data = yaml.safe_load(f)
+    assert "services" in data
+    assert "trading-engine" in data["services"]
+
+    if not shutil.which("docker"):
+        pytest.skip("Docker CLI is not installed on this host; YAML structure validated.")
     res = subprocess.run(["docker", "compose", "config"], capture_output=True, text=True, check=False)
     assert res.returncode == 0
     assert "services" in res.stdout
+

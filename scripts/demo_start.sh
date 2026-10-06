@@ -16,7 +16,7 @@ if [ ! -f ".env" ]; then
 fi
 
 # ─── Reject weak JWT secret ───────────────────────────────────────────────
-JWT_SECRET=$(grep -oP 'JWT_SECRET_KEY=\K.*' .env 2>/dev/null || echo "")
+JWT_SECRET=$(sed -n 's/^JWT_SECRET_KEY=//p' .env 2>/dev/null || echo "")
 if [ -z "$JWT_SECRET" ] || [ "$JWT_SECRET" = "dev_secret_change_in_production" ]; then
     echo "❌ FATAL: JWT_SECRET_KEY is unset or still the dev default."
     echo "  Generate a secure key:"
@@ -30,7 +30,7 @@ if [ "$JWT_LEN" -lt 32 ]; then
 fi
 
 # ─── Check Postgres password isn't default ─────────────────────────────────
-PG_PASS=$(grep -oP 'POSTGRES_PASSWORD=\K.*' .env 2>/dev/null || echo "")
+PG_PASS=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env 2>/dev/null || echo "")
 if [ "$PG_PASS" = "quantioa_dev_pass" ]; then
     echo "⚠️  WARNING: POSTGRES_PASSWORD is still the dev default. Change for production."
 fi

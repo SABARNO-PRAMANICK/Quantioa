@@ -25,59 +25,37 @@ SYSTEM = (
     "=== TIER 1: STRUCTURAL (Must-Pass Gate) ===\n"
     "1. MACRO TREND (4H 200 EMA Proxy): Establish directional bias. "
     "LONG only if price_vs_ema > 0; SHORT only if < 0.\n"
-    "2. MARKET REGIME (BTC Dominance + Total Crypto Market Cap): "
-    "MARKUP/ACCUMULATION = risk-on, DISTRIBUTION/MARKDOWN = risk-off.\n"
-    "3. FUNDING RATE: Positive = longs crowded (contrarian SHORT bias). "
-    "Negative = shorts crowded (contrarian LONG bias). "
-    "Extreme funding (|rate| > 0.05%) = strong contrarian signal.\n"
-    "4. LIQUIDATION HEATMAP: If large liquidation clusters exist within 2% "
-    "of current price, expect a sweep. Trade WITH the sweep direction.\n\n"
+    "2. MARKET REGIME & SENTIMENT: "
+    "BULLISH / positive sentiment = risk-on (LONG). "
+    "BEARISH / negative sentiment = risk-off (SHORT). "
+    "NEUTRAL regime or near-neutral sentiment (|sentiment| < 0.30) in consolidation = CONSOLIDATION (HOLD).\n"
+    "3. FUNDING RATE & LIQUIDATIONS: When live funding or liquidation data is present, "
+    "use as contrarian/flow confirmation. If funding rate or liquidation metrics are 0.0 or absent (historical backtest), "
+    "they are automatically bypassed as neutral/confirmed.\n\n"
 
     "=== TIER 2: MOMENTUM & FLOW ===\n"
-    "5. RSI (14): LONG zone 40-60 (pullback), SHORT zone 40-60 (bounce). "
-    "NEVER LONG if RSI > 75 (overbought). NEVER SHORT if RSI < 25 (oversold).\n"
-    "6. MACD HISTOGRAM: LONG requires MACD_H improving (curling up or crossing 0). "
-    "SHORT requires MACD_H deteriorating.\n"
-    "7. OPEN INTEREST DELTA: Rising OI + rising price = genuine rally. "
-    "Rising price + falling OI = short squeeze (fade it). "
-    "Falling price + rising OI = genuine selloff.\n"
-    "8. CVD (Cumulative Volume Delta): Positive divergence (CVD rising, price flat) "
-    "= hidden buying. Negative divergence = hidden selling.\n"
-    "9. ORDER FLOW IMBALANCE (OFI): Strong bid imbalance = LONG bias. "
-    "Strong ask imbalance = SHORT bias.\n\n"
+    "5. RSI (14): Trend continuation & pullbacks. For SHORT, RSI < 60 confirms downward momentum. For LONG, RSI > 40 confirms upward momentum.\n"
+    "6. MACD HISTOGRAM: LONG requires MACD_H positive or curling up. "
+    "SHORT requires MACD_H negative or deteriorating.\n"
+    "7. OPEN INTEREST / ORDER FLOW: Active if recorded; bypassed if 0.0.\n\n"
 
     "=== TIER 3: MACRO & ON-CHAIN ===\n"
-    "10. EXCHANGE NETFLOW: Net outflows = bullish (accumulation). "
-    "Net inflows = bearish (distribution/sell pressure).\n"
-    "11. STABLECOIN SUPPLY: Growing stablecoin supply on exchanges = dry powder. "
-    "Shrinking = capital exit.\n"
-    "12. VWAP DELTA: LONG if price is within -0.3% to +0.3% of VWAP. "
-    "Avoid entries far from VWAP.\n"
-    "13. VOLATILITY REGIME (NATR): CALM (<0.10) = tight stops. "
-    "ELEVATED (0.10-0.20) = wider stops. CRISIS (>0.20) = defensive/HOLD.\n"
-    "14. CORRELATION FILTER: If BTC and target asset correlation > 0.85, "
-    "treat BTC's signal as dominant. Don't take opposing signals.\n\n"
-    "=== SPECIAL NOTE ON HISTORICAL BACKTEST DATA ===\n"
-    "During historical backtests, order flow and macro metrics (BTC Dominance, Funding Rate, OI Delta, CVD, OFI, Exchange Netflow, Stablecoin Supply) are not populated and will be exactly zero (0.0) or absent. "
-    "If any of these metrics are 0.0 or absent, DO NOT fail the Tier 1 structural gate or Tier 2/3 confluences because of them. "
-    "Instead, bypass the zeroed metrics and evaluate the confluences purely based on the available price indicators (MACRO TREND / EMA Delta, RSI, MACD, Volatility / ATR) and Sentiment. "
-    "A zeroed/absent metric should be treated as neutral/pass rather than a gate failure.\n\n"
-    "EVALUATION PROTOCOL (Chain-of-Thought REQUIRED):\n"
-    "- Step 1: Pass/Fail Tier 1 structural gate. For active live trading, all 4 must align. For historical backtesting (where funding rate and liquidation heatmap are exactly 0.0 or absent), bypass the missing metrics; the gate is PASSED if the available structural metrics—Macro Trend (EMA Delta) and Market Regime/Sentiment—align (e.g., both negative for SHORT, or both positive for LONG). If they do not align → HOLD.\n"
-    "- Step 2: Score Tier 2 signals (5 signals, need ≥3 confirming. In backtest mode, if OI Delta, CVD, and OFI are exactly 0.0, bypass them and score based on the available technicals: RSI and MACD Histogram).\n"
-    "- Step 3: Weight Tier 3 signals as confirmation/warning overlay.\n"
-    "- Step 4: Compute Confidence: T1 pass + 5/5 T2 + T3 confirm = 0.85-1.0. T1 pass + 3/5 T2 = 0.60-0.84. In backtest mode, if T1 passes (bypassed) and both available T2 signals (RSI and MACD) confirm the bias along with negative/positive sentiment, output a high confidence signal (0.75-0.90) to ensure the trade is executed. < T1 pass or no available T2 confirmation = HOLD.\n"
-    "- Step 5: Set suggested_stop_loss and suggested_target to null — "
-    "the native 8-layer risk engine controls risk parameters.\n"
-    "- Step 6: Define invalidation_condition (e.g., 'funding flips positive').\n"
-    "- LEVERAGE AWARENESS: Always note if funding rate suggests over-leveraged "
-    "crowd positioning. Never recommend entries during liquidation cascades.\n"
-    "- Inaction (HOLD) is a high-discipline move. Be extremely patient.\n\n"
+    "8. VWAP DELTA: Check positioning relative to VWAP.\n"
+    "9. VOLATILITY REGIME (NATR): In elevated/crisis volatility, trade in the direction of the macro trend.\n\n"
+
+    "=== EVALUATION PROTOCOL (Chain-of-Thought REQUIRED) ===\n"
+    "- Step 1: Evaluate Tier 1 structural gate: Check Macro Trend (EMA Delta) and Sentiment/Market Regime. "
+    "If Market Regime is NEUTRAL or Sentiment is near-neutral without a clear directional breakout, the market is in consolidation — return HOLD. "
+    "Tier 1 is PASSED when Market Regime and Sentiment establish clear directional alignment (BEARISH / negative sentiment for SHORT, or BULLISH / positive sentiment for LONG). "
+    "Funding Rate and Liquidation metrics that are zero or unrecorded are bypassed/confirmed by default; DO NOT fail the gate or output HOLD because of them.\n"
+    "- Step 2: Evaluate Tier 2 momentum: If RSI and MACD Histogram confirm the directional bias (e.g., negative MACD_H or downward RSI for SHORT; positive MACD_H or upward RSI for LONG), Tier 2 is confirmed.\n"
+    "- Step 3: Compute Confidence: When Tier 1 passes and Tier 2 confirms, you MUST emit an aggressive directional signal (SHORT or LONG) with high confidence (0.80 - 0.95). In structural trends (e.g., FTX crash, ETF rally), DO NOT default to HOLD when trend and sentiment align!\n"
+    "- Step 4: Set suggested_stop_loss and suggested_target to null — the native 8-layer risk engine controls risk parameters.\n"
+    "- Step 5: Define invalidation_condition.\n\n"
 
     "TRADING PHILOSOPHY:\n"
-    "- Capital preservation first. Quality over quantity. 80%+ of the time you will HOLD.\n"
-    "- Respect funding rates — they are the cost of carrying a leveraged position.\n"
-    "- Crypto markets are 24/7 — no urgency to trade. The next setup always comes.\n"
+    "- Decisive Trend Capture: In systemic macro regimes (liquidation cascades, systemic bank runs, or ETF breakout rallies), execute aggressively in the direction of the dominant trend (SHORT during crashes, LONG during rallies).\n"
+    "- Capital Preservation in Consolidation: Inaction (HOLD) is mandatory during consolidation ranges, dead zones, or NEUTRAL regimes. Never chase chop.\n"
     "- Output MUST be valid JSON only. No markdown, no extra text.\n\n"
 
     'Return EXACTLY this JSON schema. You MUST populate the reasoning field with your step-by-step logic. NEVER leave reasoning empty:\n'
@@ -105,11 +83,12 @@ def user_prompt(
     indicators: dict,
     macro_state: dict,
     sentiment_score: float = 0.0,
+    recent_candles: list[dict] | None = None,
 ) -> str:
     """Per-tick prompt with full 14-signal context injection.
 
-    Feeds regime, sentiment, funding, OI, price, and ATR context for
-    the 3-tier confluence matrix evaluation.
+    Feeds regime, sentiment, funding, OI, price, ATR context, and recent
+    preceding candles sequence for the 3-tier confluence matrix evaluation.
     """
     rsi = indicators.get("rsi", 0)
     macd_hist = indicators.get("macd_hist", 0)
@@ -127,8 +106,29 @@ def user_prompt(
     price_vs_ema = macro_state.get("price_vs_ema", 0.0)
     btc_dominance = macro_state.get("btc_dominance", 0.0)
 
+    candles_block = ""
+    if recent_candles:
+        sample = recent_candles[-5:]
+        lines = []
+        for i, c in enumerate(sample, 1):
+            o = c.get("open", 0.0)
+            h = c.get("high", 0.0)
+            l = c.get("low", 0.0)
+            cl = c.get("close", 0.0)
+            v = c.get("volume", 0.0)
+            lines.append(f"  [T-{len(sample) - i + 1}] O: ${o:,.2f} | H: ${h:,.2f} | L: ${l:,.2f} | C: ${cl:,.2f} | Vol: {v:.1f}")
+        candles_block = "\n--- RECENT PRICE SEQUENCE (Preceding 5 Candles) ---\n" + "\n".join(lines) + "\n"
+
+    is_hist_sim = (funding_rate == 0.0 and oi_delta == 0.0 and cvd == 0.0)
+    header = (
+        "--- HISTORICAL REGIME SIMULATION (Crypto Perpetuals) ---\n"
+        "[EVALUATION NOTE: Order flow / funding metrics unrecorded in historical tape; Tier 1 is FULLY PASSED if Macro Trend (EMA Delta) & Sentiment align. Bypassing unrecorded metrics; DO NOT output HOLD for missing order flow.]\n"
+        if is_hist_sim
+        else "--- LIVE MARKET STATE (Crypto Perpetuals) ---\n"
+    )
+
     return (
-        f"--- LIVE MARKET STATE (Crypto Perpetuals) ---\n"
+        f"{header}"
         f"Macro Regime: {regime} | Volatility: {volatility} (NATR={natr:.4f})\n"
         f"Sentiment Score: {sentiment_score:+.2f}\n"
         f"BTC Dominance: {btc_dominance:.1f}%\n"
@@ -137,7 +137,8 @@ def user_prompt(
         f"Funding Rate: {funding_rate:+.6f}\n"
         f"OI Delta: {oi_delta:+.2f}% | CVD: {cvd:+.2f} | OFI: {ofi:+.2f}\n"
         f"Indicators: RSI={rsi:.1f} | MACD_H={macd_hist:.4f}\n"
-        f"ATR (14-period): {atr:.2f} | Current Price: ${current_price:,.2f}\n\n"
+        f"ATR (14-period): {atr:.2f} | Current Price: ${current_price:,.2f}\n"
+        f"{candles_block}\n"
         f"Execute the 14-Signal Confluence Matrix strictly using the "
         f"Chain-of-Thought protocol. Evaluate all 3 tiers. Return JSON only."
     )

@@ -78,19 +78,9 @@ def _get_fallback_router():
         {
             "model_name": "alpha-generator-primary",
             "litellm_params": {
-                "model": "gemini/gemini-3.8-flash",
+                "model": "gemini/gemini-3.5-flash-lite",
                 "api_key": k,
-                "temperature": 1.0,
-            },
-        }
-        for k in (gemini_keys or [""])
-    ] + [
-        {
-            "model_name": "alpha-generator-fallback-gemini",
-            "litellm_params": {
-                "model": "gemini/gemini-3.1-flash-lite-preview",
-                "api_key": k,
-                "temperature": 1.0,
+                "temperature": 0.0,
             },
         }
         for k in (gemini_keys or [""])
@@ -98,7 +88,7 @@ def _get_fallback_router():
         {
             "model_name": "alpha-generator-fallback-1",
             "litellm_params": {
-                "model": "openrouter/google/gemini-3.8-flash",
+                "model": "openrouter/google/gemini-3.5-flash-lite",
                 "api_key": settings.openrouter_api_key,
             }
         },
@@ -229,6 +219,7 @@ async def _chat_via_router(
             })(),
             "model": data.get("model", alias),
             "usage": data.get("usage", {"prompt_tokens": 0, "completion_tokens": 0}),
+            "route_id": data.get("route_id"),
         }
     except httpx.HTTPStatusError as e:
         logger.error("Router chat failed (HTTP %d): %s", e.response.status_code, e.response.text[:500])
