@@ -5,271 +5,153 @@ aliases:
   alpha-generator:
     fallback_groups:
       - gemini-free-pool
-      - gemini-lite-pool
-      - openrouter-gemini-pool
-      - openrouter-backup-pool
 
   worker:
     fallback_groups:
       - gemini-free-pool
-      - gemini-lite-pool
-      - openrouter-gemini-pool
 
   pm:
     fallback_groups:
       - gemini-free-pool
-      - gemini-lite-pool
-      - openrouter-gemini-pool
 
   sentiment:
     fallback_groups:
-      - openrouter-sentiment-pool
+      - gemini-free-pool
 
 deployments:
-  # --- GEMINI FREE POOL (10 Keys, 15 RPM each) ---
+  # --- GEMINI FREE POOL (10 Keys, 15 RPM each, Concurrency 1) ---
   - route_id: gemini-01-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_01
     priority: 10
     quota_scope: gemini-project-01
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-02-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_02
     priority: 10
     quota_scope: gemini-project-02
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-03-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_03
     priority: 10
     quota_scope: gemini-project-03
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-04-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_04
     priority: 10
     quota_scope: gemini-project-04
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-05-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_05
     priority: 10
     quota_scope: gemini-project-05
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-06-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_06
     priority: 10
     quota_scope: gemini-project-06
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-07-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_07
     priority: 10
     quota_scope: gemini-project-07
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-08-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_08
     priority: 10
     quota_scope: gemini-project-08
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-09-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_09
     priority: 10
     quota_scope: gemini-project-09
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
   - route_id: gemini-10-flash-lite
     alias_group: gemini-free-pool
     provider: gemini
-    model: gemini/gemini-3.8-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY_10
     priority: 10
     quota_scope: gemini-project-10
-    max_concurrency: 4
+    max_concurrency: 1
     enabled: true
     rpm: 15
 
-  # --- GEMINI LITE HIGH-CAPACITY FALLBACK POOL (10 Keys, 1500 RPD each) ---
-  - route_id: gemini-01-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_01
-    priority: 15
-    quota_scope: gemini-project-01
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-02-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_02
-    priority: 15
-    quota_scope: gemini-project-02
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-03-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_03
-    priority: 15
-    quota_scope: gemini-project-03
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-04-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_04
-    priority: 15
-    quota_scope: gemini-project-04
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-05-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_05
-    priority: 15
-    quota_scope: gemini-project-05
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-06-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_06
-    priority: 15
-    quota_scope: gemini-project-06
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-07-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_07
-    priority: 15
-    quota_scope: gemini-project-07
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-08-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_08
-    priority: 15
-    quota_scope: gemini-project-08
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-09-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_09
-    priority: 15
-    quota_scope: gemini-project-09
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  - route_id: gemini-10-flash-lite-fallback
-    alias_group: gemini-lite-pool
-    provider: gemini
-    model: gemini/gemini-3.1-flash-lite-preview
-    api_key_env: GEMINI_API_KEY_10
-    priority: 15
-    quota_scope: gemini-project-10
-    max_concurrency: 4
-    enabled: true
-    rpm: 15
-
-  # --- OPENROUTER GEMINI POOL (2 Keys) ---
+  # --- OPENROUTER GEMINI POOL (Disabled: No Credits) ---
   - route_id: openrouter-01-gemini
     alias_group: openrouter-gemini-pool
     provider: openrouter
-    model: openrouter/google/gemini-3.8-flash
+    model: openrouter/google/gemini-3.5-flash-lite
     api_key_env: OPENROUTER_API_KEY_01
     priority: 20
     quota_scope: openrouter-account-01
-    max_concurrency: 3
-    enabled: true
+    max_concurrency: 1
+    enabled: false
 
   - route_id: openrouter-02-gemini
     alias_group: openrouter-gemini-pool
     provider: openrouter
-    model: openrouter/google/gemini-3.8-flash
+    model: openrouter/google/gemini-3.5-flash-lite
     api_key_env: OPENROUTER_API_KEY_02
     priority: 20
     quota_scope: openrouter-account-02
-    max_concurrency: 3
-    enabled: true
+    max_concurrency: 1
+    enabled: false
 
-  # --- OPENROUTER BACKUP POOL ---
+  # --- OPENROUTER BACKUP POOL (Disabled: No Credits) ---
   - route_id: openrouter-01-backup
     alias_group: openrouter-backup-pool
     provider: openrouter
@@ -277,8 +159,8 @@ deployments:
     api_key_env: OPENROUTER_API_KEY_01
     priority: 30
     quota_scope: openrouter-account-01
-    max_concurrency: 3
-    enabled: true
+    max_concurrency: 1
+    enabled: false
     capabilities:
       supports_reasoning: true
       supports_json_mode: true
@@ -291,14 +173,14 @@ deployments:
     api_key_env: OPENROUTER_API_KEY_02
     priority: 30
     quota_scope: openrouter-account-02
-    max_concurrency: 3
-    enabled: true
+    max_concurrency: 1
+    enabled: false
     capabilities:
       supports_reasoning: true
       supports_json_mode: true
       supports_extra_body: true
 
-  # --- OPENROUTER SENTIMENT POOL ---
+  # --- OPENROUTER SENTIMENT POOL (Disabled: No Credits) ---
   - route_id: openrouter-01-sentiment
     alias_group: openrouter-sentiment-pool
     provider: openrouter
@@ -306,8 +188,8 @@ deployments:
     api_key_env: OPENROUTER_API_KEY_01
     priority: 10
     quota_scope: openrouter-account-01
-    max_concurrency: 2
-    enabled: true
+    max_concurrency: 1
+    enabled: false
     capabilities:
       supports_reasoning: false
       supports_json_mode: false
@@ -320,8 +202,8 @@ deployments:
     api_key_env: OPENROUTER_API_KEY_02
     priority: 10
     quota_scope: openrouter-account-02
-    max_concurrency: 2
-    enabled: true
+    max_concurrency: 1
+    enabled: false
     capabilities:
       supports_reasoning: false
       supports_json_mode: false

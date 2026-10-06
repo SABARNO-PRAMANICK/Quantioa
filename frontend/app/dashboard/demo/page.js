@@ -7,6 +7,7 @@ import {
 } from "recharts";
 import styles from "./page.module.css";
 import { getToken } from "../../lib/auth";
+import { API_BASE_URL } from "../../lib/api";
 
 // ── Scenario definitions ────────────────────────────────────────────────────────
 const SCENARIOS = {
@@ -48,10 +49,16 @@ function fmtEquity(v) {
 function EquityTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null;
   const equity = payload[0]?.value;
+  const vaultFloor = payload[0]?.payload?.vaultFloor;
   return (
     <div className={styles.tooltip}>
       <div className={styles.tooltipTime}>{label}</div>
       <div className={styles.tooltipEquity}>{fmtEquity(equity)}</div>
+      {vaultFloor && (
+        <div style={{ color: "#00f2fe", fontSize: "0.75rem", marginTop: "2px" }}>
+          Vault: {fmtEquity(vaultFloor)}
+        </div>
+      )}
     </div>
   );
 }
@@ -64,6 +71,7 @@ export default function LiveDemoPage() {
   const [metrics, setMetrics]         = useState({
     return: 0, maxDD: 0, trades: 0, wins: 0, winRate: 0,
     totalPnl: 0, instrument: "—", posSize: "—", liveEquity: 0,
+    vaultFloor: 85000, activeCapital: 15000, fsmState: "IDLE",
   });
   const [capitalInput, setCapitalInput] = useState(100_000);
   const [activeCapital, setActiveCapital] = useState(100_000);
@@ -86,7 +94,11 @@ export default function LiveDemoPage() {
     setDataPoints([]);
     setTrades([]);
     setFinalStats(null);
-    setMetrics({ return: 0, maxDD: 0, trades: 0, wins: 0, winRate: 0, totalPnl: 0, instrument: "—", posSize: "—", liveEquity: capitalInput });
+    setMetrics({
+      return: 0, maxDD: 0, trades: 0, wins: 0, winRate: 0, totalPnl: 0,
+      instrument: "—", posSize: "—", liveEquity: capitalInput,
+      vaultFloor: capitalInput * 0.85, activeCapital: capitalInput * 0.15, fsmState: "IDLE",
+    });
     setAiLogs([{
       time: new Date().toLocaleTimeString(),
       level: "info",
@@ -102,7 +114,7 @@ export default function LiveDemoPage() {
 
     const token = getToken();
     const symbol = "BTC/USDT";
-    const url = `http://localhost:8000/api/v1/backtest/stream?token=${token}&timeframe=${timeframe}&capital=${capitalInput}&start_date=${startDate}&end_date=${endDate}&scenario=${scenarioId}&symbol=${encodeURIComponent(symbol)}`;
+    const url = `${API_BASE_URL}/backtest/stream?token=${token}&timeframe=${timeframe}&capital=${capitalInput}&start_date=${startDate}&end_date=${endDate}&scenario=${scenarioId}&symbol=${encodeURIComponent(symbol)}`;
 
     const es = new EventSource(url);
     eventSourceRef.current = es;
@@ -143,7 +155,12 @@ export default function LiveDemoPage() {
       const timeStr = new Date(parsed.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       setDataPoints(prev => {
         // Downsample for chart performance: keep max 1500 points
-        const next = [...prev, { time: timeStr, equity: parsed.equity, price: parsed.close }];
+        const next = [...prev, {
+          time: timeStr,
+          equity: parsed.equity,
+          price: parsed.close,
+          vaultFloor: parsed.vault_floor,
+        }];
         return next.length > 1500 ? next.slice(next.length - 1500) : next;
       });
       setMetrics(prev => {
@@ -151,7 +168,15 @@ export default function LiveDemoPage() {
         const ret = ((parsed.equity - cap) / cap) * 100;
         if (parsed.equity > currentPeakRef.current) currentPeakRef.current = parsed.equity;
         const currentDD = ((currentPeakRef.current - parsed.equity) / currentPeakRef.current) * 100;
-        return { ...prev, return: ret, maxDD: Math.max(prev.maxDD, currentDD), liveEquity: parsed.equity };
+        return {
+          ...prev,
+          return: ret,
+          maxDD: Math.max(prev.maxDD, currentDD),
+          liveEquity: parsed.equity,
+          vaultFloor: parsed.vault_floor !== undefined ? parsed.vault_floor : prev.vaultFloor,
+          activeCapital: parsed.active_capital !== undefined ? parsed.active_capital : prev.activeCapital,
+          fsmState: parsed.fsm_state || prev.fsmState,
+        };
       });
     });
 
@@ -182,6 +207,9 @@ export default function LiveDemoPage() {
         return next.length > 50 ? next.slice(0, 50) : next;
       });
       setMetrics(prev => {
+        if (parsed.action === "ENTRY") {
+          return prev;
+        }
         const newTotal = prev.trades + 1;
         const isWin = (parsed.pnl || 0) > 0;
         const newWins = prev.wins + (isWin ? 1 : 0);
@@ -288,6 +316,15 @@ export default function LiveDemoPage() {
           <div className={styles.cardSub}>Started ${Number(activeCapital).toLocaleString("en-US")}</div>
         </div>
         <div className={styles.card}>
+          <div className={styles.cardHeader}>Shielded Vault Floor</div>
+          <div className={`${styles.cardValue} ${styles.textCyan}`}>
+            ${(metrics.vaultFloor || (activeCapital * 0.85)).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+          </div>
+          <div className={styles.cardSub}>
+            Active Risk: ${Number(metrics.activeCapital || (activeCapital * 0.15)).toLocaleString("en-US", { maximumFractionDigits: 0 })} · {metrics.fsmState || "IDLE"}
+          </div>
+        </div>
+        <div className={styles.card}>
           <div className={styles.cardHeader}>Max Drawdown</div>
           <div className={`${styles.cardValue} ${metrics.maxDD > 3 ? styles.textRed : styles.textGreen}`}>
             {metrics.maxDD.toFixed(3)}%
@@ -327,6 +364,7 @@ export default function LiveDemoPage() {
                       tickFormatter={fmtEquity} width={70}
                     />
                     <ReferenceLine y={activeCapital} stroke="rgba(255,255,255,0.15)" strokeDasharray="4 4" />
+                    <ReferenceLine y={metrics.vaultFloor || (activeCapital * 0.85)} stroke="#00f2fe" strokeDasharray="3 3" />
                     <RechartsTooltip content={<EquityTooltip />} />
                     <Line
                       type="monotone" dataKey="equity"
@@ -370,6 +408,8 @@ export default function LiveDemoPage() {
                 {[
                   ["Total Return",    `${finalStats.total_return_pct >= 0 ? "+" : ""}${Number(finalStats.total_return_pct).toFixed(3)}%`],
                   ["Final Equity",    `$${Number(finalStats.final_equity).toLocaleString("en-US", { maximumFractionDigits: 0 })}`],
+                  ["Vault Floor Lock", `$${Number(finalStats.vault_floor || 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`],
+                  ["Profit Swept",     `+$${Number(finalStats.profit_swept_to_vault || 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`],
                   ["Total P&L",       `$${Number(finalStats.total_pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`],
                   ["Max Drawdown",    `${Number(finalStats.max_drawdown_pct).toFixed(3)}%`],
                   ["Win Rate",        `${finalStats.total_trades > 0 ? (finalStats.wins / finalStats.total_trades * 100).toFixed(1) : 0}%`],
@@ -393,18 +433,32 @@ export default function LiveDemoPage() {
               <div className={styles.tradeBody}>
                 {trades.length === 0
                   ? <div className={styles.emptyState}>No trades yet — AI is analysing...</div>
-                  : trades.map((t, i) => (
-                      <div key={i} className={`${styles.tradeRow} ${(t.pnl || 0) >= 0 ? styles.tradeWin : styles.tradeLoss}`}>
-                        <span className={styles.tradeAction}>{t.action}</span>
-                        <span className={styles.tradeSide}>{t.side}</span>
-                        <span className={styles.tradePrice}>${Number(t.price).toLocaleString("en-US", { maximumFractionDigits: 0 })}</span>
-                        {t.pnl != null && (
-                          <span className={styles.tradePnl}>
-                            {t.pnl >= 0 ? "+" : ""}${Math.abs(t.pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                  : trades.map((t, i) => {
+                      const isEntry = t.action === "ENTRY";
+                      const isWin = (t.pnl || 0) >= 0;
+                      const rowClass = isEntry
+                        ? styles.tradeEntry
+                        : isWin
+                        ? styles.tradeWin
+                        : styles.tradeLoss;
+
+                      return (
+                        <div key={i} className={`${styles.tradeRow} ${rowClass}`}>
+                          <span className={styles.tradeAction}>{t.action}</span>
+                          <span className={styles.tradeSide}>{t.side}</span>
+                          <span className={styles.tradePrice}>
+                            ${Number(t.price).toLocaleString("en-US", { maximumFractionDigits: 0 })}
                           </span>
-                        )}
-                      </div>
-                    ))
+                          <span className={styles.tradePnl}>
+                            {isEntry ? (
+                              <span style={{ color: "#666" }}>OPEN</span>
+                            ) : (
+                              `${(t.pnl || 0) >= 0 ? "+" : ""}$${Math.abs(t.pnl || 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })
                 }
                 <div ref={tradesEndRef} />
               </div>

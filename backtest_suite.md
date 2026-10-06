@@ -15,7 +15,7 @@ This document serves as the comprehensive execution guide and technical cheat sh
 Before projecting your screen to investors, ensure the environment is fully synchronized and securely configured.
 
 1. **Verify AI Overdrives:**
-   Check `config/llm-router.example.yaml` to ensure the `alpha-generator` alias has `gemini-3.1-flash-lite-preview` deployments enabled and prioritized. This ensures the multi-agent reasoning chain executes in milliseconds rather than minutes during a live demo.
+   Check `config/llm-router.yaml` to ensure the `alpha-generator` alias has `gemini-3.5-flash-lite` deployments enabled and prioritized. This ensures the multi-agent reasoning chain executes in milliseconds rather than minutes during a live demo.
 2. **Synchronize Dependencies:**
    ```bash
    uv sync --all-extras

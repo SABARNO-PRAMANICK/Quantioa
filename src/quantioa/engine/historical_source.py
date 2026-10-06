@@ -138,6 +138,14 @@ class HistoricalDataSource(DataSource):
         )
         return df # type: ignore
 
+    def get_first_timestamp(self) -> float:
+        """Return the first Unix timestamp in the dataset."""
+        if self._df is None:
+            self._df = self._load()
+        if self._df.empty:
+            return 0.0
+        return float(self._df["_ts_epoch"].iloc[0])
+
     def get_first_price(self) -> float:
         """Return the first closing price in the dataset.
 

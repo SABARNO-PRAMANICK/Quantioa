@@ -11,7 +11,9 @@ import collections
 
 from quantioa.indicators.streaming import (
     StreamingATR,
+    StreamingEfficiencyRatio,
     StreamingEMA,
+    StreamingHurstExponent,
     StreamingKeltnerChannel,
     StreamingMACD,
     StreamingOBV,
@@ -25,7 +27,7 @@ from quantioa.models.types import IndicatorSnapshot, Tick
 class StreamingIndicatorSuite:
     """Compute all indicators in O(1) per tick.
 
-    Updates 8 indicator types (15 instances) on each tick and returns
+    Updates streaming indicator instances on each tick and returns
     a unified ``IndicatorSnapshot`` with raw values and binary signals
     for downstream signal generators.
     """
@@ -47,9 +49,11 @@ class StreamingIndicatorSuite:
         self.atr = StreamingATR(14)
         self.keltner = StreamingKeltnerChannel()
 
-        # Volume
+        # Volume & Microstructure
         self.obv = StreamingOBV()
         self.vwap = StreamingVWAP()
+        self.er = StreamingEfficiencyRatio(20)
+        self.hurst = StreamingHurstExponent(100)
 
         # Price history for higher-order features
         self.close_history: collections.deque[float] = collections.deque(maxlen=50)
@@ -79,9 +83,11 @@ class StreamingIndicatorSuite:
             tick.high, tick.low, tick.close
         )
 
-        # ── Volume ──
+        # ── Volume & Microstructure ──
         obv = self.obv.update(tick.close, tick.volume)
         vwap = self.vwap.update(tick.high, tick.low, tick.close, tick.volume)
+        er_val = self.er.update(tick.close)
+        hurst_val = self.hurst.update(tick.close)
 
         # ── Binary Signals ──
         return IndicatorSnapshot(
@@ -102,6 +108,8 @@ class StreamingIndicatorSuite:
             keltner_lower=keltner_lower,
             obv=obv,
             vwap=vwap,
+            efficiency_ratio=er_val,
+            hurst_exponent=hurst_val,
             signal_price_above_sma20=1 if tick.close > sma_20 else 0,
             signal_ema_9_gt_21=1 if ema_9 > ema_21 else 0,
             signal_macd_positive=1 if macd_line > 0 else 0,
@@ -133,5 +141,7 @@ class StreamingIndicatorSuite:
         self.keltner.reset()
         self.obv.reset()
         self.vwap.reset()
+        self.er.reset()
+        self.hurst.reset()
         self.close_history.clear()
         self._tick_count = 0

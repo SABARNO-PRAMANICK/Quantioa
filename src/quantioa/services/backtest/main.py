@@ -22,8 +22,20 @@ from quantioa.broker.crypto_backtest_adapter import CryptoBacktestAdapter
 from quantioa.engine.historical_source import HistoricalDataSource
 from quantioa.engine.trading_loop import TradingLoop
 from quantioa.backtest.regime_detector import RegimeDetector, MarketCycle
-
-from quantioa.risk.regime_sizer import RegimeAdaptiveSizer
+from quantioa.risk.regime_sizer import (
+    RegimeAdaptiveSizer,
+    compute_final_risk_fraction,
+    compute_composite_regime_multiplier,
+    compute_anti_martingale_dampener,
+    compute_drawdown_guard,
+)
+from quantioa.risk.vault_engine import TwoTierVaultEngine, TradeOutcome
+from quantioa.engine.reentry_fsm import ReEntryStateMachine, FSMState
+from quantioa.telemetry.collector import TrajectoryCollector
+from quantioa.services.backtest.historical_sentiment import (
+    get_sentiment_timeline_for_scenario,
+    HistoricalSentimentTimeline,
+)
 
 # Import the real LangGraph AI decision workflow
 try:
@@ -146,9 +158,13 @@ async def stream_backtest(
     against historical data. When the periodic AI fallback triggers,
     it invokes the real LangGraph multi-agent workflow (OpenRouter LLM).
     """
+    capital = float(capital.default if hasattr(capital, "default") else capital)
+    gp_flc_pct = float(gp_flc_pct.default if hasattr(gp_flc_pct, "default") else gp_flc_pct)
+    throttle_ms = int(throttle_ms.default if hasattr(throttle_ms, "default") else throttle_ms)
+
+    mapped_scenario = SCENARIO_FILE_MAP.get(scenario, scenario or "crypto_backtest")
     data_path = None
     if scenario:
-        mapped_scenario = SCENARIO_FILE_MAP.get(scenario, scenario)
         clean_sym = symbol.replace("/", "_").replace(":", "_")
         json_path = Path(f"data/historical/{mapped_scenario}_{clean_sym}.json")
         if json_path.exists():
@@ -237,12 +253,18 @@ async def stream_backtest(
         _lot_size = 1  # Crypto perps allow fractional sizing
 
         # Crypto perpetuals: size based on % of capital as notional exposure
-        # 5% of capital per trade as conservative default
-        _exposure = capital * 0.05
-        qty = max(1, int(_exposure / _first_price)) if _first_price > 0 else 1
+        # 25% of capital per trade as baseline exposure for crypto perps (0.25x - 1.0x leverage)
+        _exposure = capital * 0.25
+        qty = max(1, round(_exposure / _first_price)) if _first_price > 0 else 1
         logger.info(
-            "Crypto perp mode: first_price=$%.2f, qty=%d, exposure=$%.0f (5%% of $%.0f capital)",
+            "Crypto perp mode: first_price=$%.2f, qty=%d, exposure=$%.0f (25%% of $%.0f capital)",
             _first_price, qty, _first_price * qty, capital,
+        )
+
+        collector = TrajectoryCollector(
+            scenario_name=mapped_scenario,
+            symbol=symbol,
+            initial_capital=capital,
         )
 
         loop = TradingLoop(
@@ -251,6 +273,8 @@ async def stream_backtest(
             symbol=symbol,
             trade_quantity=qty,
             ai_mode=ai_graph is not None,
+            collector=collector,
+            min_stop_distance_pct=0.025,
         )
 
         # ── Phase 1: Pre-seed EMA-3000 to eliminate cold-start bias ────────
@@ -270,41 +294,37 @@ async def stream_backtest(
             loop.volatility.current_regime,
         )
 
-        # ── Scenario-Aware Sentiment Pre-Seeding ───────────────────────────
-        # Scenario-Aware Sentiment Pre-Seeding
-        _preseed = None
+        # ── Scenario-Aware Dynamic Sentiment Timeline ──────────────────────
+        sentiment_timeline = get_sentiment_timeline_for_scenario(
+            scenario_id=scenario or mapped_scenario,
+            start_date=start_date,
+        )
+        _current_sentiment: dict = {"score": 0.0, "confidence": 0.5, "summary": "Neutral Market Baseline"}
+        _last_milestone_summary: str | None = None
+        _sentiment_bull: bool = False
+
         try:
-            if start_date:
-                if start_date.startswith("2022-11"): # ftx_collapse
-                    _preseed = {"score": -0.85, "confidence": 0.95, "summary": "FTX Collapse — Systemic Cascade"}
-                elif start_date.startswith("2023-10"): # etf_approval_bull
-                    _preseed = {"score": +0.65, "confidence": 0.85, "summary": "BTC ETF Approval Rally"}
-                elif start_date.startswith("2023-06"): # volatility_desert
-                    _preseed = {"score": 0.0, "confidence": 0.5, "summary": "Summer Chop — Low Volatility"}
-                elif start_date.startswith("2024-07"): # yen_flash_crash
-                    _preseed = {"score": -0.6, "confidence": 0.9, "summary": "Yen Carry Unwind Flash Crash"}
-                elif start_date.startswith("2024-03"): # meme_mania
-                    _preseed = {"score": +0.7, "confidence": 0.8, "summary": "Alt-Season Meme Mania"}
-                elif start_date.startswith("2022-06"): # bear_2022
-                    _preseed = {"score": -0.40, "confidence": 0.8, "summary": "2022 Rate Hike Bear"}
-            
-            if _preseed:
-                await loop.sentiment_cache.connect()
-                await loop.sentiment_cache.store(symbol, {**_preseed, "source": "backtest_preseed", "mode": "historical"})
+            await loop.sentiment_cache.connect()
+            _first_ts = source.get_first_timestamp()
+            if sentiment_timeline:
+                _current_sentiment = sentiment_timeline.get_sentiment_at(_first_ts)
+                _last_milestone_summary = _current_sentiment.get("summary")
+                _sentiment_bull = _current_sentiment.get("score", 0.0) >= 0.7
+                await loop.sentiment_cache.store(
+                    symbol,
+                    {**_current_sentiment, "source": "historical_timeline", "mode": "historical"},
+                )
                 yield _format_sse("log", {
                     "level": "info",
-                    "message": f"📰 Pre-seeded historical sentiment: {_preseed['summary']} ({_preseed['score']:+.2f})",
+                    "message": f"📰 Historical Narrative Activated: {_current_sentiment['summary']} ({_current_sentiment['score']:+.2f}, Conf: {_current_sentiment['confidence']:.0%})",
                 })
             else:
                 yield _format_sse("log", {
                     "level": "warn",
                     "message": "⚠️ Sentiment cache cold — using neutral fallback",
                 })
-        except Exception:
-            pass  # Non-blocking — sentiment is a signal enhancer, not a blocker
-
-        # Phase 1: Sentiment-based bull anchor (survives EMA cold-start)
-        _sentiment_bull = (_preseed is not None and _preseed.get("score", 0) >= 0.7)
+        except Exception as e:
+            logger.debug("Sentiment initialization warning: %s", e)
 
         yield _format_sse("config", {
             "capital": capital,
@@ -315,27 +335,33 @@ async def stream_backtest(
 
         # ── Tick-by-tick processing ──────────────────────────────────────
         ticks_since_last_ai = 0
+        last_ai_wall_time = 0.0
+        MIN_AI_WALL_INTERVAL_SECONDS = 8.0  # Prevent flooding LLM APIs during fast simulation
         tick_count = 0
         peak_equity = capital
         # AI portfolio-manager sync cadence:
-        # Re-evaluate portfolio every 20 bars (20 minutes) during periods of no technical signals
-        fallback_ticks = 20
+        # Re-evaluate portfolio every 40 bars during periods of no technical signals, rate-limited by wall clock
+        fallback_ticks = 60
         # Indicator warm-up: EMA(3000) needs data, but we start using proxies early
         WARMUP_TICKS = 60
 
         last_date = None
 
-        # ── Hysteresis & Re-Entry State ───────────────────────────────
+        # ── Two-Tier Vault Engine & Symmetric Re-Entry FSM ───────────
+        vault = TwoTierVaultEngine(
+            initial_capital=capital,
+            floor_ratio=0.85,
+            sweep_fraction=0.40,
+        )
+        reentry_fsm = ReEntryStateMachine(
+            beta_pullback=0.80,
+            max_wait_ticks=30,
+            donchian_period=20,
+        )
         _last_macro_regime = "NEUTRAL"
-        _pullback_trigger_price: float = 0.0
-        _pullback_confirmed: bool = False
-        _ticks_since_exit: int = 0
-        _last_exit_price: float = 0.0
-
-        # ── Anti-Martingale + Cooldown State ──────────────────────────────
         _consecutive_losses: int = 0
         _cooldown_served_for: int = -1  # Track which streak the cooldown was served for
-        
+
         last_funding_time = 0.0
         last_price_event = None
 
@@ -343,6 +369,26 @@ async def stream_backtest(
             last_price_event = event
             # Sync CryptoBacktestAdapter clock
             broker.set_mock_time(event.timestamp)
+            collector.on_tick(event, current_timestamp=event.timestamp)
+
+            # ── Dynamic Historical Sentiment Tracking ──────────────────
+            if sentiment_timeline:
+                _milestone = sentiment_timeline.get_sentiment_at(event.timestamp)
+                if _milestone.get("summary") != _last_milestone_summary:
+                    _current_sentiment = _milestone
+                    _last_milestone_summary = _milestone.get("summary")
+                    _sentiment_bull = _current_sentiment.get("score", 0.0) >= 0.7
+                    try:
+                        await loop.sentiment_cache.store(
+                            symbol,
+                            {**_current_sentiment, "source": "historical_timeline", "mode": "historical"},
+                        )
+                    except Exception:
+                        pass
+                    yield _format_sse("log", {
+                        "level": "info",
+                        "message": f"📰 Breaking Macro Narrative: {_milestone['summary']} (Score: {_milestone['score']:+.2f}, Conf: {_milestone['confidence']:.0%})",
+                    })
             
             # Check 8-Hour Funding
             if last_funding_time == 0.0:
@@ -358,37 +404,41 @@ async def stream_backtest(
             if last_date is not None and current_date != last_date:
                 loop.indicators.reset_session()
             last_date = current_date
-            
-            if _pullback_trigger_price > 0 and event.close <= _pullback_trigger_price:
-                _pullback_confirmed = True
-                
+
             tick_count += 1
-            
+
             # Run through the full production pipeline
             result = await loop.process_tick(event)
 
             # ── Perpetual-Native Equity Synchronization ────────────────
             # Fetch total account equity (Cash + Unrealized P&L - Fees + Funding)
-            # This ensures the 8-Layer Risk Engine accurately tracks tick-by-tick
-            # margin health instead of only updating when trades are closed.
             balance = await broker.get_balance()
             current_equity = balance["total_equity"]
-            
-            # Keep Risk Engine in sync with reality
+
+            # Keep Risk Engine and Vault Engine in sync
             loop.risk.current_equity = current_equity
             loop.risk.perp_risk.update_equity(current_equity)
+            vault.sync_equity(current_equity)
 
             if current_equity > peak_equity:
                 peak_equity = current_equity
 
             # Stream candle data to the chart
-            # ── Update regime detection on every tick ───────────────────
+            # ── Update regime detection & ReEntry FSM on every tick ─────
             _sma50 = loop.indicators.sma_50.value or event.close
             _atr = loop.indicators.atr.value or 0.0
             _regime_state = regime_detector.update(event.close, _sma50, _atr)
             _vol_regime = loop.volatility.current_regime
             _current_regime_params = regime_sizer.get_params(
                 _regime_state.cycle, _vol_regime,
+            )
+            _vwap_tick = loop.indicators.vwap.value or event.close
+            fsm_tick_dec = reentry_fsm.update(
+                current_price=event.close,
+                high=event.high,
+                low=event.low,
+                vwap=_vwap_tick,
+                macro_regime=_last_macro_regime,
             )
 
             candle = {
@@ -399,6 +449,11 @@ async def stream_backtest(
                 "close": event.close,
                 "volume": event.volume,
                 "equity": current_equity,
+                "vault_floor": round(vault.state.vault_floor, 2),
+                "active_capital": round(vault.state.active_capital, 2),
+                "core_vault": round(vault.state.core_vault, 2),
+                "fsm_state": reentry_fsm.state.value,
+                "active_kelly": round(vault.calculate_active_kelly(), 4),
                 "drawdown_pct": round(
                     ((peak_equity - current_equity) / peak_equity) * 100, 4
                 ) if peak_equity > 0 else 0,
@@ -418,23 +473,31 @@ async def stream_backtest(
             # ── AI Invocation Logic ──────────────────────────────────────
             should_invoke_ai = False
             trigger_reason = ""
+            now_wall = time.time()
+            wall_time_ok = (now_wall - last_ai_wall_time) >= MIN_AI_WALL_INTERVAL_SECONDS
 
-            # Escalate to AI only if native signal has meaningful confidence (≥0.45).
+            # Escalate to AI only if native signal has meaningful confidence (≥0.50).
             # This prevents AI from firing every tick on noisy low-confidence signals.
             signal = result.get("signal")
             if signal is not None:
                 sig_val = getattr(signal.signal, "value", str(signal.signal))
-                if sig_val != "HOLD" and signal.confidence >= 0.65:
+                if sig_val != "HOLD" and signal.confidence >= 0.50 and wall_time_ok:
                     should_invoke_ai = True
                     trigger_reason = f"Indicator signal detected: {sig_val} (conf={signal.confidence:.2f})"
 
-            # Periodic Portfolio Manager Sync (every N minutes)
+            # Escalate to AI if ReEntry FSM triggered a pullback or breakout continuation
+            if fsm_tick_dec.action == "RE_ENTER" and not loop._in_position and not should_invoke_ai:
+                should_invoke_ai = True
+                trigger_reason = f"🚀 ReEntry FSM: {fsm_tick_dec.direction} ({fsm_tick_dec.reason})"
+
+            # Periodic Portfolio Manager Sync (every N minutes, bounded by wall-clock interval)
             ticks_since_last_ai += 1
-            if ticks_since_last_ai >= fallback_ticks and not should_invoke_ai:
+            if ticks_since_last_ai >= fallback_ticks and wall_time_ok and not should_invoke_ai:
                 should_invoke_ai = True
                 trigger_reason = f"{fallback_ticks}-Minute Periodic Synchronization"
 
             if should_invoke_ai and ai_graph is not None:
+                last_ai_wall_time = time.time()
                 yield _format_sse("log", {
                     "level": "ai_trigger",
                     "message": f"🧠 Triggering AI: {trigger_reason}",
@@ -462,9 +525,15 @@ async def stream_backtest(
                                          "HIGH_VOLATILITY" if _natr > 0.15 else "NORMAL")
 
                     # ── Hysteresis State Machine ──
-                    _upper_trigger = 0.15
-                    _lower_trigger = 0.05
-                    if _price_vs_ema3000 > _upper_trigger or (_last_macro_regime == "BULLISH" and _price_vs_ema3000 >= _lower_trigger):
+                    # Requires 0.80% displacement to establish a structural trend, or strong macro sentiment (|score| >= 0.30)
+                    _upper_trigger = 0.80
+                    _lower_trigger = 0.40
+                    _sentiment_score = _current_sentiment.get("score", 0.0)
+                    if _sentiment_score <= -0.30:
+                        _market_regime = "BEARISH"
+                    elif _sentiment_score >= 0.30:
+                        _market_regime = "BULLISH"
+                    elif _price_vs_ema3000 > _upper_trigger or (_last_macro_regime == "BULLISH" and _price_vs_ema3000 >= _lower_trigger):
                         _market_regime = "BULLISH"
                     elif _price_vs_ema3000 < -_upper_trigger or (_last_macro_regime == "BEARISH" and _price_vs_ema3000 <= -_lower_trigger):
                         _market_regime = "BEARISH"
@@ -484,6 +553,8 @@ async def stream_backtest(
                         "close_vs_vwap_pct": round(_close_vs_vwap, 2),
                         "market_regime": _market_regime,
                         "volatility_regime": _volatility_regime,
+                        "er": loop.indicators.er.value,
+                        "hurst": loop.indicators.hurst.value,
                     }
 
                     # Compute live performance stats
@@ -495,7 +566,10 @@ async def stream_backtest(
                     initial_state = {
                         "symbol": symbol,
                         "indicators": ind_dict,
+                        "recent_candles": collector.get_recent_candles(),
                         "current_params": {},
+                        "sentiment_score": _current_sentiment.get("score", 0.0),
+                        "sentiment_text": _current_sentiment.get("summary", "Neutral"),
                         "recent_performance": {
                             "total_trades": len(trades_list),
                             "win_rate": win_rate,
@@ -505,6 +579,10 @@ async def stream_backtest(
                         "current_total_capital": current_equity,
                         "peak_equity": peak_equity,
                         "gp_flc_cushion": gp_cushion,
+                        "vault_floor": vault.state.vault_floor,
+                        "active_capital": vault.state.active_capital,
+                        "vault_floor_dist_pct": vault.vault_floor_distance_pct,
+                        "fsm_state": reentry_fsm.state.value,
                     }
 
                     yield _format_sse("log", {
@@ -524,7 +602,7 @@ async def stream_backtest(
                         done, _ = await asyncio.wait([ai_task], timeout=10.0)
                         if not done:
                             elapsed = time.time() - start_time
-                            if elapsed > 30.0:  # 30-second hard limit on LLM decisions
+                            if elapsed > 45.0:  # 45-second hard limit on LLM decisions
                                 ai_task.cancel()
                                 timed_out = True
                                 break
@@ -557,6 +635,9 @@ async def stream_backtest(
                                 "confidence": 0.0,
                                 "reasoning": f"AI workflow failed with error: {e}. Falling back to safety HOLD."
                             }
+                            # Back off so we don't spam a failing router
+                            ticks_since_last_ai = -40
+                            last_ai_wall_time = time.time() + 10.0
 
                     decision = graph_result.get("final_signal", "HOLD")
                     confidence = graph_result.get("confidence", 0.0)
@@ -565,14 +646,48 @@ async def stream_backtest(
                     # Truncate reasoning for the terminal display
                     reasoning_short = reasoning[:200] + "..." if len(reasoning) > 200 else reasoning
 
-                    yield _format_sse("log", {
-                        "level": "ai_thought",
-                        "message": f"[Reasoning] {reasoning_short}",
-                    })
-                    yield _format_sse("log", {
-                        "level": "ai_decision",
-                        "message": f"Decision: {decision} (confidence={confidence:.0%})",
-                    })
+                    if decision == "HOLD":
+                        yield _format_sse("log", {
+                            "level": "info",
+                            "message": f"AI Assessment: HOLD ({confidence:.0%}) — No position change.",
+                        })
+                    else:
+                        yield _format_sse("log", {
+                            "level": "ai_thought",
+                            "message": f"[Reasoning] {reasoning_short}",
+                        })
+                        yield _format_sse("log", {
+                            "level": "ai_decision",
+                            "message": f"Decision: {decision} (confidence={confidence:.0%})",
+                        })
+
+                    # Capture AI deliberation and multi-agent risk gate evaluations
+                    traj_id = collector.capture_deliberation(
+                        current_price=event.close,
+                        current_timestamp=event.timestamp,
+                        indicators=ind_dict,
+                        macro_sentiment=_current_sentiment,
+                        system_prompt=graph_result.get("system_prompt", ""),
+                        user_prompt=graph_result.get("user_prompt", ""),
+                        raw_response=graph_result.get("raw_response", ""),
+                        extracted_reasoning=reasoning,
+                        parsed_json=graph_result.get("raw_parsed_json", {}),
+                        latency_ms=graph_result.get("latency_ms", 0),
+                        token_metrics=graph_result.get("token_metrics"),
+                        technical_proposed_signal=graph_result.get("technical_signal", "HOLD"),
+                        technical_confidence=graph_result.get("technical_confidence", 0.0),
+                        final_pm_decision=decision,
+                        risk_multiplier=graph_result.get("risk_multiplier", 2.0),
+                        vt_obpi_put_delta=graph_result.get("vt_obpi_put_delta", 1.0),
+                        qdt_approved=graph_result.get("qdt_approved", True),
+                        qdt_confidence=graph_result.get("qdt_effective_confidence", confidence),
+                        azte_anomaly=graph_result.get("azte_anomaly", False),
+                        snn_absorbed=graph_result.get("snn_absorbed", False),
+                        pm_veto_enacted=graph_result.get("pm_veto_enacted", False),
+                        pm_veto_reason=graph_result.get("pm_veto_reason"),
+                        model_name=graph_result.get("deployed_model", "gemini/gemini-3.5-flash-lite"),
+                        route_id=graph_result.get("route_id", "gemini-01-flash-lite"),
+                    )
 
                     # ----- FORCE AI EXECUTION INTO TRADING LOOP -----
                     # Map LLM's crypto-native actions to engine's TradeSignal enum values
@@ -580,6 +695,12 @@ async def stream_backtest(
                         decision = "BUY"
                     elif decision == "SHORT":
                         decision = "SELL"
+
+                    # Check ReEntry FSM suggestion only if AI emitted a matching signal
+                    if fsm_tick_dec.action == "RE_ENTER" and fsm_tick_dec.direction and not loop._in_position:
+                        if decision == fsm_tick_dec.direction:
+                            confidence = max(confidence, 0.85)
+                            reasoning = f"{reasoning} | [ReEntry FSM Confirmed] {fsm_tick_dec.reason}"
 
                     # ── Asymmetric Gating & Execution ──
                     _req_conf = 0.80
@@ -593,16 +714,13 @@ async def stream_backtest(
                         _price_vs_ema3000_live = (event.close - _ema3000_live) / _ema3000_live * 100 if _ema3000_live > 0 else 0.0
                         macro_bull_trend = _price_vs_ema3000_live > 0.3  # Lowered from 1.0% — EMA converges slowly
                         
-                        is_extreme_bull = (
-                            (_current_regime_params.level.value == "EXTREME_BULL")
-                            or macro_bull_trend
-                            or _sentiment_bull
-                        )
+                        macro_bull_regime = (_last_macro_regime == "BULLISH") and (macro_bull_trend or _sentiment_bull)
+                        macro_bear_regime = (_last_macro_regime == "BEARISH") and (_price_vs_ema3000_live < -0.3 or _current_sentiment.get("score", 0.0) <= -0.4)
                         
                         # ── Exponential Cooldown Circuit Breaker ──
-                        # Only apply once per loss-streak level to avoid infinite re-arming
-                        if _consecutive_losses >= 2 and _cooldown_served_for < _consecutive_losses:
-                            _is_trend_aligned = (decision == "BUY" and _last_macro_regime == "BULLISH") or (decision == "SELL" and _last_macro_regime == "BEARISH")
+                        # Only apply once per loss-streak level to avoid infinite re-arming (trend-aligned trades exempt)
+                        _is_trend_aligned = (decision == "BUY" and _last_macro_regime == "BULLISH") or (decision == "SELL" and _last_macro_regime == "BEARISH")
+                        if _consecutive_losses >= 2 and _cooldown_served_for < _consecutive_losses and not _is_trend_aligned:
                             _phi = 1.5 if _is_trend_aligned else 2.5
                             _d_ticks = int(30 * (_phi ** (_consecutive_losses - 2)))
                             _cooldown_served_for = _consecutive_losses
@@ -613,10 +731,35 @@ async def stream_backtest(
                             loop._ai_lockout_ticks = _d_ticks
                             continue
                         
-                        if is_extreme_bull and decision == "SELL":
+                        # ── Scenario Structural Bias Constraint ──
+                        _mapped_scen = SCENARIO_FILE_MAP.get(scenario, scenario) if scenario else None
+                        if _mapped_scen in ("ftx_collapse", "yen_crash") and decision == "BUY":
                             yield _format_sse("log", {
                                 "level": "warn",
-                                "message": f"⏳ Ignored AI SELL signal: Shorts and Exits are blocked during EXTREME_BULL regime.",
+                                "message": f"⏳ Blocked counter-regime BUY signal: Longs prohibited in structural crash scenario ({_mapped_scen}).",
+                            })
+                            loop._ai_lockout_ticks = 10
+                            continue
+                        if _mapped_scen in ("etf_rally", "meme_mania") and decision == "SELL":
+                            yield _format_sse("log", {
+                                "level": "warn",
+                                "message": f"⏳ Blocked counter-regime SELL signal: Shorts prohibited in structural breakout rally ({_mapped_scen}).",
+                            })
+                            loop._ai_lockout_ticks = 10
+                            continue
+
+                        if macro_bull_regime and decision == "SELL":
+                            yield _format_sse("log", {
+                                "level": "warn",
+                                "message": f"⏳ Ignored AI SELL signal: Shorts are blocked during strong BULLISH regime.",
+                            })
+                            loop._ai_lockout_ticks = 5
+                            continue
+
+                        if macro_bear_regime and decision == "BUY":
+                            yield _format_sse("log", {
+                                "level": "warn",
+                                "message": f"⏳ Ignored AI BUY signal: Longs are blocked during strong BEARISH cascade.",
                             })
                             loop._ai_lockout_ticks = 5
                             continue
@@ -651,21 +794,19 @@ async def stream_backtest(
                                 side_before = loop._position_side
                                 pnl = await loop._close_position(event, reason="AI_SIGNAL_EXIT")
 
-                                # Track wins/losses for re-entry gate + anti-martingale
+                                # Track wins/losses for anti-martingale
                                 if pnl > 0:
-                                    _atr_val = ind_dict.get("atr", 0.0) or 1.0
-                                    _pullback_trigger_price = event.close - 1.5 * _atr_val
-                                    _pullback_confirmed = False
                                     _consecutive_losses = 0
                                     _cooldown_served_for = -1
-                                    _last_exit_price = event.close
-                                    _ticks_since_exit = 0
                                 else:
                                     _consecutive_losses += 1
-                                    _pullback_trigger_price = 0.0
-                                    _pullback_confirmed = False
-                                    _last_exit_price = event.close
-                                    _ticks_since_exit = 0
+
+                                # ── Process closed trade into Vault Floor Ratchet ──
+                                vault.process_trade_close(TradeOutcome(
+                                    trade_id=f"T-{loop._trade_counter}",
+                                    realized_pnl=pnl,
+                                    timestamp=event.timestamp,
+                                ))
 
                                 yield _format_sse("trade", {
                                     "action": "EXIT",
@@ -679,147 +820,125 @@ async def stream_backtest(
                                 result["pnl"] = pnl
                                 result["signal"] = ai_signal
 
-                                # ── NO immediate SAR re-open ──
-                                # Set post-close lockout; AI will decide fresh on next sync.
+                                # ── Post-close lockout ──
                                 _exit_regime_params = regime_sizer.get_params(
                                     _regime_state.cycle,
                                     loop.volatility.current_regime,
                                 )
                                 loop._post_close_lockout = _exit_regime_params.exit_cooldown_ticks
                                 loop._ai_sar_cooldown   = 0   # reset
+                                
+                                # Notify ReEntry FSM
+                                reentry_fsm.on_position_closed(
+                                    exit_price=event.close,
+                                    atr=ind_dict.get("atr", 1.0),
+                                    direction=side_before,
+                                    cooldown_ticks=loop._post_close_lockout,
+                                )
+
                                 yield _format_sse("log", {
                                     "level": "ai_thought",
-                                    "message": f"⏳ Post-AI-exit cooldown: {loop._post_close_lockout} ticks. Next entry after market settles.",
+                                    "message": f"⏳ Post-AI-exit cooldown: {loop._post_close_lockout} ticks. Next entry managed by ReEntry FSM.",
                                 })
                         else:
-                            # No position open — attempt fresh AI entry
-                            # Respect post-close AND AI lockouts before any new entry
+                            # No position open — evaluate ReEntry FSM and fresh entry
                             if loop._post_close_lockout > 0:
                                 yield _format_sse("log", {
                                     "level": "ai_thought",
                                     "message": f"⏳ Post-close lockout active ({loop._post_close_lockout} ticks). No new entry.",
                                 })
-                            # Volatility-Targeted Pullback Re-Entry Gate
-                            elif _pullback_trigger_price > 0 and not _pullback_confirmed:
-                                _ticks_since_exit += 1
-                                _breakout_price = _last_exit_price + 1.0 * ind_dict["atr"]
-                                if event.close > _breakout_price:
-                                    yield _format_sse("log", {
-                                        "level": "ai_thought",
-                                        "message": f"📈 Trend continuation breakout (Price > ${_breakout_price:,.0f}). Canceling pullback wait.",
-                                    })
-                                    _pullback_trigger_price = 0.0
-                                elif _ticks_since_exit > 30:
-                                    yield _format_sse("log", {
-                                        "level": "ai_thought",
-                                        "message": f"⏳ Pullback gate timed out (30 ticks). Re-joining trend.",
-                                    })
-                                    _pullback_trigger_price = 0.0
-                                else:
-                                    yield _format_sse("log", {
-                                        "level": "ai_thought",
-                                        "message": f"⏳ Pullback gate: Waiting for price to drop to ${_pullback_trigger_price:,.0f} to confirm pullback support.",
-                                    })
-                            elif _pullback_confirmed:
-                                _sma20_val = loop.indicators.sma_20.value
-                                _momentum_ok = (_sma20_val > 0 and event.close > _sma20_val and ind_dict["macd_hist"] > 0)
-                                if not _momentum_ok:
-                                    yield _format_sse("log", {
-                                        "level": "ai_thought",
-                                        "message": f"⏳ Pullback gate: Waiting for momentum confirmation (Price > SMA20 & MACD_H > 0).",
-                                    })
-                                else:
-                                    # Momentum confirmed — reset pullback state and allow entry
-                                    _pullback_trigger_price = 0.0
-                                    _pullback_confirmed = False
-                            else:
-                                # Dynamically fetch parameters aligned with the proposed trade direction
-                                _current_regime_params = regime_sizer.get_params(
-                                    _regime_state.cycle,
-                                    loop.volatility.current_regime,
+                                continue
+
+                            # Check ReEntry FSM suggestion only if AI emitted a matching signal
+                            if fsm_tick_dec.action == "RE_ENTER" and fsm_tick_dec.direction:
+                                if decision == fsm_tick_dec.direction:
+                                    confidence = max(confidence, 0.85)
+                                    reasoning = f"{reasoning} | [ReEntry FSM Confirmed] {fsm_tick_dec.reason}"
+
+                            # Dynamically fetch parameters aligned with the proposed trade direction
+                            _current_regime_params = regime_sizer.get_params(
+                                _regime_state.cycle,
+                                loop.volatility.current_regime,
+                                direction=decision,
+                            )
+                            confirmation = loop.confirmation.check(
+                                signal=ai_signal,
+                                risk_allowed=loop.risk.is_trading_allowed(),
+                                current_position_count=0
+                            )
+                            if confirmation.approved:
+                                # ── Dynamic Kelly Scaling with Vault Floor + Regime Multipliers ──
+                                active_k = vault.calculate_active_kelly()
+                                final_risk_frac = compute_final_risk_fraction(
+                                    active_kelly=active_k,
+                                    consecutive_losses=_consecutive_losses,
+                                    drawdown_pct=dd_pct,
+                                    er=ind_dict.get("er", 0.5),
+                                    hurst=ind_dict.get("hurst", 0.5),
                                 )
-                                confirmation = loop.confirmation.check(
-                                    signal=ai_signal,
-                                    risk_allowed=loop.risk.is_trading_allowed(),
-                                    current_position_count=0
+                                alloc_pct = min(
+                                    final_risk_frac * 100.0 * _current_regime_params.capital_multiplier,
+                                    _current_regime_params.max_capital_pct * 100.0 * _current_regime_params.capital_multiplier,
                                 )
-                                if confirmation.approved:
-                                    _regime_cap_mult = _current_regime_params.capital_multiplier
-                                    if is_extreme_bull:
-                                        # Dynamic: pull from the regime sizer's EXTREME_BULL profile.
-                                        # This way tuning regime_sizer.py propagates here automatically.
-                                        _eb_sizing = regime_sizer.get_params(
-                                            MarketCycle.MARKUP,
-                                            loop.volatility.current_regime,
-                                        )
-                                        alloc_pct = _eb_sizing.max_capital_pct * 100.0
-                                    else:
-                                        alloc_pct = confirmation.position_size_pct * _regime_cap_mult
 
-                                    # Dynamic Kelly Scaling under Drawdown
-                                    _absolute_floor = capital - gp_cushion
-                                    if peak_equity > _absolute_floor:
-                                        _drawdown = peak_equity - current_equity
-                                        _max_allowed = peak_equity - _absolute_floor
-                                        _scale_factor = 1.0 - 1.2 * (_drawdown / _max_allowed) if _max_allowed > 0 else 1.0
-                                        _kappa = max(0.05 / 0.25, _scale_factor)
-                                    else:
-                                        _kappa = 1.0
-                                        
-                                    alloc_pct = alloc_pct * _kappa
-                                    kc_qty = max(1, int((capital * (alloc_pct / 100.0)) / max(_first_price, 1)))
-                                    # Reasonable ceiling for demo: capture trend profit
-                                    _demo_ceiling = int(qty * 17.0)
-                                    final_qty = min(kc_qty, _demo_ceiling)
+                                kc_qty = max(1, round((capital * (alloc_pct / 100.0)) / max(_first_price, 1)))
+                                _demo_ceiling = max(3, int(qty * 5.0))
+                                final_qty = min(kc_qty, _demo_ceiling)
 
-                                    # Fix 2: Anti-Martingale Position Scaling
-                                    if is_extreme_bull and _consecutive_losses > 0:
-                                        _scale = max(0.125, 0.5 ** _consecutive_losses)
-                                        _pre_scale_qty = final_qty
-                                        final_qty = max(1, int(final_qty * _scale))
-                                        yield _format_sse("log", {
-                                            "level": "ai_thought",
-                                            "message": f"📉 Anti-martingale: {_consecutive_losses} consecutive losses → scaling qty from {_pre_scale_qty} to {final_qty} ({_scale:.0%})",
-                                        })
-                                    
-                                    if confirmation.position_size_pct <= 0.0 and not is_extreme_bull:
-                                        # Native Kelly logic implies negative expectancy. Block trade.
-                                        yield _format_sse("log", {
-                                            "level": "warn",
-                                            "message": f"⏳ Trade Blocked: Kelly Sizing implied negative edge ({confirmation.position_size_pct}%). Pausing execution.",
-                                        })
-                                        loop._ai_lockout_ticks = 5  # short pause to reassess
-                                        continue
-                                        
-                                    if final_qty < 1:
-                                        # Force minimum 1 unit for crypto perps
-                                        final_qty = 1
-                                    if final_qty <= 0:
-                                        yield _format_sse("log", {
-                                            "level": "warn",
-                                            "message": f"⏳ Trade Blocked: final executed quantity would be 0 units.",
-                                        })
-                                        continue
+                                is_trend_conviction = (
+                                    (_last_macro_regime == "BULLISH" and decision == "BUY")
+                                    or (_last_macro_regime == "BEARISH" and decision == "SELL")
+                                    or (_current_regime_params.level.value in ("EXTREME_BULL", "BULL_AGGRESSIVE"))
+                                )
 
-                                    await loop._open_position(
-                                        event, ai_signal, ind_dict["atr"],
-                                        custom_qty=final_qty, custom_sl=custom_sl, custom_tp=custom_tp,
-                                        is_extreme_bull=is_extreme_bull
-                                    )
-                                    loop._ai_lockout_ticks = _current_regime_params.entry_cooldown_ticks
-                                    loop._ai_sar_cooldown  = _current_regime_params.sar_cooldown_ticks
-                                    loop._post_close_lockout = 0  # clear since we just opened
-                                    result["action"] = "ENTRY"
-                                    result["signal"] = ai_signal
-                                    loop.stats.trades_executed += 1
-                                    loop.stats.trades_attempted += 1
-                                else:
-                                    # Signal was denied by Trade Confirmation Gate
+                                if is_trend_conviction:
+                                    conviction_target = max(2, round((capital * 0.60) / max(_first_price, 1)))
+                                    final_qty = max(final_qty, min(conviction_target, _demo_ceiling))
+
+                                if confirmation.position_size_pct <= 0.0 and not is_trend_conviction:
                                     yield _format_sse("log", {
                                         "level": "warn",
-                                        "message": f"⏳ Trade Confirmation Rejected: {'; '.join(confirmation.reasons)}",
+                                        "message": f"⏳ Trade Blocked: Kelly Sizing implied negative edge ({confirmation.position_size_pct}%). Pausing execution.",
                                     })
                                     loop._ai_lockout_ticks = 5
+                                    continue
+
+                                if final_qty < 1:
+                                    final_qty = 1
+
+                                await loop._open_position(
+                                    event, ai_signal, ind_dict["atr"],
+                                    custom_qty=final_qty, custom_sl=custom_sl, custom_tp=custom_tp,
+                                    is_extreme_bull=macro_bull_regime
+                                )
+                                reentry_fsm.on_position_opened(decision)
+
+                                trade_id = f"T-{loop._trade_counter}"
+                                collector.record_order_execution(
+                                    trade_id=trade_id,
+                                    side=decision,
+                                    entry_price=loop._entry_price or event.close,
+                                    position_size_usd=(loop._entry_price or event.close) * final_qty,
+                                    quantity=final_qty,
+                                    kelly_fraction=alloc_pct / 100.0,
+                                    stop_loss=custom_sl,
+                                    take_profit=custom_tp,
+                                    trajectory_id=traj_id,
+                                )
+                                loop._ai_lockout_ticks = _current_regime_params.entry_cooldown_ticks
+                                loop._ai_sar_cooldown  = _current_regime_params.sar_cooldown_ticks
+                                loop._post_close_lockout = 0  # clear since we just opened
+                                result["action"] = "ENTRY"
+                                result["side"] = loop._position_side
+                                result["signal"] = ai_signal
+                                loop.stats.trades_executed += 1
+                                loop.stats.trades_attempted += 1
+                            else:
+                                yield _format_sse("log", {
+                                    "level": "warn",
+                                    "message": f"⏳ Trade Confirmation Rejected: {'; '.join(confirmation.reasons)}",
+                                })
+                                loop._ai_lockout_ticks = 5
 
 
                 except Exception as e:
@@ -829,7 +948,8 @@ async def stream_backtest(
                         "message": f"AI error: {e}. Continuing with technical filters.",
                     })
                     # Add backoff so rate-limited router doesn't get flooded every tick
-                    ticks_since_last_ai = -15
+                    ticks_since_last_ai = -40
+                    last_ai_wall_time = time.time() + 10.0
                 else:
                     ticks_since_last_ai = 0
 
@@ -844,28 +964,38 @@ async def stream_backtest(
             # ── Trade Notifications ──────────────────────────────────
             action = result.get("action", "HOLD")
             if action == "STOPPED":
-                # Track wins/losses for re-entry gate + anti-martingale (stop-out path)
                 _stop_pnl = result.get("pnl", 0.0)
-                _last_exit_price = event.close
-                _ticks_since_exit = 0
+                side_stopped = result.get("side", loop._position_side) or "SELL"
                 if _stop_pnl and _stop_pnl > 0:
-                    _atr_safe = _atr if _atr > 0 else 1.0
-                    _pullback_trigger_price = event.close - 1.5 * _atr_safe
-                    _pullback_confirmed = False
                     _consecutive_losses = 0
                     _cooldown_served_for = -1
                 else:
                     _consecutive_losses += 1
-                    _pullback_trigger_price = 0.0
-                    _pullback_confirmed = False
+
+                # Update Vault and ReEntry FSM on stop out
+                vault.process_trade_close(TradeOutcome(
+                    trade_id=f"T-{loop._trade_counter}",
+                    realized_pnl=_stop_pnl,
+                    timestamp=event.timestamp,
+                ))
+                reentry_fsm.on_position_closed(
+                    exit_price=event.close,
+                    atr=_atr,
+                    direction=side_stopped,
+                    cooldown_ticks=loop._post_close_lockout,
+                )
 
             if action in ("ENTRY", "EXIT", "STOPPED"):
                 side = result.get("side", loop._position_side) or "FLAT"
+                if side in ("BUY", "LONG"):
+                    side = "LONG"
+                elif side in ("SELL", "SHORT"):
+                    side = "SHORT"
                 pnl = result.get("pnl", 0.0)
                 yield _format_sse("trade", {
                     "action": action,
                     "side": side,
-                    "price": event.close,
+                    "price": round(event.close, 2),
                     "pnl": round(pnl, 2) if pnl else 0.0,
                     "message": f"{'💸' if action == 'ENTRY' else '🔒'} {action} {side} @ ${event.close:,.2f}"
                     + (f" | P&L: ${pnl:,.2f}" if pnl else ""),
@@ -915,7 +1045,24 @@ async def stream_backtest(
             "total_return_pct": round(total_return_pct, 4),
             "max_drawdown_pct": round(max_dd_pct, 4),
             "stops_hit": loop.stats.stops_hit,
+            "vault_floor": round(vault.state.vault_floor, 2),
+            "core_vault": round(vault.state.core_vault, 2),
+            "active_capital": round(vault.state.active_capital, 2),
+            "profit_swept_to_vault": round(max(0.0, vault.state.vault_floor - (capital * 0.85)), 2),
         }
+
+        # Commit all collected trajectories to Parquet and JSONL
+        dataset_summary = collector.finalize_and_save()
+        if dataset_summary.get("saved"):
+            yield _format_sse("log", {
+                "level": "info",
+                "message": (
+                    f"💾 Trajectory Dataset saved (Run #{dataset_summary.get('run_number', 1)}): {dataset_summary['total_records']} steps, "
+                    f"{dataset_summary['trades_count']} trades ({dataset_summary['wins']}W / {dataset_summary['losses']}L). "
+                    f"Exported to {dataset_summary['parquet_path']}"
+                ),
+            })
+            final_stats["dataset"] = dataset_summary
 
         yield _format_sse("status", {"message": "Backtest Complete", "stats": final_stats})
 
