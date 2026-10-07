@@ -10,6 +10,7 @@ Trading Hyperliquid L1 BTC/USDC perpetual contracts, the strategy achieved posit
 
 ## Key Performance Metrics
 
+- **Dataset Run Identifier:** **Run #19** (Validated from `datasets/ftx_collapse/ftx_collapse_run_19.parquet`)
 - **Starting Capital Base:** $100,000.00
 - **Final Net Equity:** $102,716.00
 - **Net Return on Capital:** +2.716% (vs. BTC benchmark of -25.40%, representing a **28.1% relative alpha outperformance** over the crisis window)
@@ -73,3 +74,4 @@ Despite Bitcoin experiencing high-volatility 1,000-dollar intraday swings, maxim
 - `chart.png`: Premium dark-aesthetic equity curve displaying portfolio equity, shielded vault floor, and underlying BTC price trajectory.
 - `trades.csv`: Chronologically sorted execution log with entry/exit timestamps, prices, holding durations, and realized P&L.
 - `plot_trades.py`: The Python execution script used to clean the raw logs and render the visualization.
+- `datasets/ftx_collapse/ftx_collapse_run_19.parquet`: The verified raw trajectory dataset file containing all execution events for Run #19.

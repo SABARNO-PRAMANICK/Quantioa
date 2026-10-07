@@ -41,15 +41,17 @@ def test_etf_approval_timeline():
     timeline = get_sentiment_timeline_for_scenario("etf_approval")
     assert timeline is not None
 
-    # Jan 10, 2024 approval
-    ts_approval = datetime(2024, 1, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+    # Jan 10, 2024 21:00 UTC (Official omnibus approval)
+    ts_approval = datetime(2024, 1, 10, 21, 0, tzinfo=timezone.utc).timestamp()
     s = timeline.get_sentiment_at(ts_approval)
-    assert s["score"] == +0.92
+    assert s["score"] == +0.98
+    assert "officially approves" in s["summary"]
 
-    # Jan 12, 2024 sell-the-news
-    ts_dump = datetime(2024, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    # Jan 11, 2024 16:00 UTC (Day 1 GBTC redemption sell-the-news flush)
+    ts_dump = datetime(2024, 1, 11, 16, 0, tzinfo=timezone.utc).timestamp()
     s_dump = timeline.get_sentiment_at(ts_dump)
-    assert s_dump["score"] == -0.25
+    assert s_dump["score"] == -0.30
+    assert "sell-the-news" in s_dump["summary"]
 
 
 def test_yen_flash_crash_timeline():

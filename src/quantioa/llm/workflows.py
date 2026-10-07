@@ -153,11 +153,14 @@ async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionSt
     try:
         # Prompt-Level State Injection
         market_regime = indicators.get("market_regime", "NEUTRAL")
-        # If sentiment is heavily negative (<= -0.30), sentiment overrides bullish price lag
-        if sentiment_score <= -0.30 and market_regime == "BULLISH":
+        # If macro sentiment is strong (|score| >= 0.30), sentiment dictates the structural regime
+        if sentiment_score <= -0.30:
             market_regime = "BEARISH"
-        elif sentiment_score >= 0.30 and market_regime == "BEARISH":
+        elif sentiment_score >= 0.30:
             market_regime = "BULLISH"
+
+        macro_state["regime"] = market_regime
+        indicators["market_regime"] = market_regime
 
         if market_regime == "BULLISH":
             directional_mode = "LONG_ONLY"

@@ -37,6 +37,14 @@ class ReEntryDecision:
     reason: str = ""
 
 
+def _norm_dir(d: str) -> str:
+    if d in ("BUY", "LONG"):
+        return "BUY"
+    if d in ("SELL", "SHORT"):
+        return "SELL"
+    return d
+
+
 class ReEntryStateMachine:
     """Non-blocking symmetric re-entry state machine."""
 
@@ -63,7 +71,7 @@ class ReEntryStateMachine:
     def on_position_opened(self, direction: str) -> None:
         """Called when an order is executed."""
         self.state = FSMState.IN_POSITION
-        self.trend_direction = direction
+        self.trend_direction = _norm_dir(direction)
         self.wait_ticks = 0
         self.cooldown_ticks = 0
 
@@ -76,6 +84,7 @@ class ReEntryStateMachine:
     ) -> None:
         """Called when a position is closed."""
         self.exit_price = exit_price
+        direction = _norm_dir(direction)
         self.trend_direction = direction
         self.wait_ticks = 0
         self.cooldown_ticks = cooldown_ticks
