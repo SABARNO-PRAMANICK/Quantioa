@@ -96,6 +96,9 @@ class PositionRiskManager:
         else:
             k_max = 3.0
 
+        if is_extreme_bull and side == "LONG":
+            k_max = max(k_max, 4.0)
+
         if custom_stop_price is not None:
             if side == "LONG":
                 stop = min(custom_stop_price, entry_price - min_distance)
@@ -169,13 +172,21 @@ class PositionRiskManager:
             mfe = max(0.0, sl.highest_since_entry - sl.entry_price)
 
             # ── 1. Breakeven Ratchet ──
-            if mfe >= sl.theta_be * effective_atr and not sl.breakeven_triggered:
+            # Requires MFE >= min_dist * 0.8 (~2.0% profit) and market price >= be_stop + 0.5 * min_dist.
+            # This guarantees the position has achieved true structural expansion and has ample breathing room,
+            # eliminating micro-scalp stop outs on 1-minute candle noise.
+            min_be_profit = max(sl.theta_be * effective_atr, min_dist * 0.8)
+            be_stop = sl.entry_price * (1.0 + sl.friction_pct)
+            if (
+                mfe >= min_be_profit
+                and not sl.breakeven_triggered
+                and current_price >= be_stop + 0.5 * min_dist
+            ):
                 sl.breakeven_triggered = True
-                be_stop = sl.entry_price * (1.0 + sl.friction_pct)
                 sl.stop_price = max(sl.stop_price, round(be_stop, 2))
                 logger.info(
-                    "🔒 Breakeven Ratchet activated for LONG %s @ $%.2f (MFE=$%.2f >= %.1f*ATR)",
-                    symbol, sl.stop_price, mfe, sl.theta_be,
+                    "🔒 Breakeven Ratchet activated for LONG %s @ $%.2f (MFE=$%.2f >= $%.2f, Price=$%.2f)",
+                    symbol, sl.stop_price, mfe, min_be_profit, current_price,
                 )
 
             # ── 2. Parabolic Chandelier Trailing Multiplier (Activates only when in profit) ──
@@ -209,13 +220,19 @@ class PositionRiskManager:
             mfe = max(0.0, sl.entry_price - sl.lowest_since_entry)
 
             # ── 1. Breakeven Ratchet ──
-            if mfe >= sl.theta_be * effective_atr and not sl.breakeven_triggered:
+            # Symmetrical for SHORT: requires MFE >= min_dist * 0.8 and price <= be_stop - 0.5 * min_dist.
+            min_be_profit = max(sl.theta_be * effective_atr, min_dist * 0.8)
+            be_stop = sl.entry_price * (1.0 - sl.friction_pct)
+            if (
+                mfe >= min_be_profit
+                and not sl.breakeven_triggered
+                and current_price <= be_stop - 0.5 * min_dist
+            ):
                 sl.breakeven_triggered = True
-                be_stop = sl.entry_price * (1.0 - sl.friction_pct)
                 sl.stop_price = min(sl.stop_price, round(be_stop, 2))
                 logger.info(
-                    "🔒 Breakeven Ratchet activated for SHORT %s @ $%.2f (MFE=$%.2f >= %.1f*ATR)",
-                    symbol, sl.stop_price, mfe, sl.theta_be,
+                    "🔒 Breakeven Ratchet activated for SHORT %s @ $%.2f (MFE=$%.2f >= $%.2f, Price=$%.2f)",
+                    symbol, sl.stop_price, mfe, min_be_profit, current_price,
                 )
 
             # ── 2. Parabolic Chandelier Trailing Multiplier (Activates only when in profit) ──

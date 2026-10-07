@@ -309,7 +309,7 @@ async def stream_backtest(
             if sentiment_timeline:
                 _current_sentiment = sentiment_timeline.get_sentiment_at(_first_ts)
                 _last_milestone_summary = _current_sentiment.get("summary")
-                _sentiment_bull = _current_sentiment.get("score", 0.0) >= 0.7
+                _sentiment_bull = _current_sentiment.get("score", 0.0) >= 0.40
                 await loop.sentiment_cache.store(
                     symbol,
                     {**_current_sentiment, "source": "historical_timeline", "mode": "historical"},
@@ -377,7 +377,7 @@ async def stream_backtest(
                 if _milestone.get("summary") != _last_milestone_summary:
                     _current_sentiment = _milestone
                     _last_milestone_summary = _milestone.get("summary")
-                    _sentiment_bull = _current_sentiment.get("score", 0.0) >= 0.7
+                    _sentiment_bull = _current_sentiment.get("score", 0.0) >= 0.40
                     try:
                         await loop.sentiment_cache.store(
                             symbol,
@@ -741,12 +741,13 @@ async def stream_backtest(
                             loop._ai_lockout_ticks = 10
                             continue
                         if _mapped_scen in ("etf_rally", "meme_mania") and decision == "SELL":
-                            yield _format_sse("log", {
-                                "level": "warn",
-                                "message": f"⏳ Blocked counter-regime SELL signal: Shorts prohibited in structural breakout rally ({_mapped_scen}).",
-                            })
-                            loop._ai_lockout_ticks = 10
-                            continue
+                            if _current_sentiment.get("score", 0.0) >= 0.0:
+                                yield _format_sse("log", {
+                                    "level": "warn",
+                                    "message": f"⏳ Blocked counter-regime SELL signal: Shorts prohibited in structural breakout rally ({_mapped_scen}).",
+                                })
+                                loop._ai_lockout_ticks = 10
+                                continue
 
                         if macro_bull_regime and decision == "SELL":
                             yield _format_sse("log", {
@@ -982,7 +983,7 @@ async def stream_backtest(
                     exit_price=event.close,
                     atr=_atr,
                     direction=side_stopped,
-                    cooldown_ticks=loop._post_close_lockout,
+                    cooldown_ticks=max(loop._post_close_lockout, 60),
                 )
 
             if action in ("ENTRY", "EXIT", "STOPPED"):
