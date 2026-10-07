@@ -110,33 +110,93 @@ SCENARIO_SENTIMENT_TIMELINES: dict[str, HistoricalSentimentTimeline] = {
         milestones=[
             SentimentMilestone(
                 iso_date="2023-10-01T00:00:00Z",
-                score=+0.20,
-                confidence=0.65,
-                summary="Quiet institutional accumulation ahead of SEC ETF review deadlines",
+                score=+0.45,
+                confidence=0.75,
+                summary="Uptober institutional accumulation; anticipation of Q4 spot ETF review deadlines",
             ),
             SentimentMilestone(
-                iso_date="2023-10-16T13:00:00Z",
+                iso_date="2023-10-16T13:30:00Z",
+                score=+0.78,
+                confidence=0.88,
+                summary="DC Circuit mandate forces SEC review; spot ETF momentum explodes to $30k",
+            ),
+            SentimentMilestone(
+                iso_date="2023-10-23T21:00:00Z",
+                score=+0.88,
+                confidence=0.92,
+                summary="DTCC lists BlackRock $IBIT ticker; massive short squeeze surges BTC above $34k",
+            ),
+            SentimentMilestone(
+                iso_date="2023-11-09T14:00:00Z",
                 score=+0.75,
                 confidence=0.85,
-                summary="DC Circuit mandate forces SEC review; spot ETF momentum explodes",
+                summary="BlackRock registers iShares Ethereum Trust; institutional crypto commitment solidifies at $37k",
             ),
             SentimentMilestone(
-                iso_date="2023-10-24T00:00:00Z",
-                score=+0.60,
-                confidence=0.80,
-                summary="BlackRock and issuers submit amended S-1 filings; steady bull accumulation",
+                iso_date="2023-11-21T20:00:00Z",
+                score=+0.65,
+                confidence=0.82,
+                summary="Binance DOJ settlement removes systemic overhang; regulatory path cleared for spot ETF",
             ),
             SentimentMilestone(
-                iso_date="2024-01-09T21:00:00Z",
+                iso_date="2023-12-04T00:00:00Z",
+                score=+0.88,
+                confidence=0.92,
+                summary="Historic institutional breakout above $40k; aggressive spot buying and FOMO to $44k",
+            ),
+            SentimentMilestone(
+                iso_date="2023-12-11T02:00:00Z",
+                score=+0.45,
+                confidence=0.78,
+                summary="Leverage flush resets overbought funding rates; resilient institutional dip-buying at $41k",
+            ),
+            SentimentMilestone(
+                iso_date="2023-12-21T16:00:00Z",
+                score=+0.80,
+                confidence=0.90,
+                summary="SEC meets with BlackRock & Nasdaq to finalize cash create model; approval consensus exceeds 90%",
+            ),
+            SentimentMilestone(
+                iso_date="2024-01-01T00:00:00Z",
+                score=+0.85,
+                confidence=0.90,
+                summary="New Year institutional allocation bid propels BTC past $44k into final deadline countdown",
+            ),
+            SentimentMilestone(
+                iso_date="2024-01-03T10:00:00Z",
+                score=+0.30,
+                confidence=0.75,
+                summary="Matrixport rejection report triggers leverage flush; swift institutional dip absorption at $41k",
+            ),
+            SentimentMilestone(
+                iso_date="2024-01-08T12:00:00Z",
                 score=+0.92,
                 confidence=0.95,
-                summary="SEC officially approves 11 spot Bitcoin ETFs; historic institutional launch",
+                summary="Issuers launch S-1 fee war (BlackRock 0.20%); aggressive pre-approval front-running to $47k",
+            ),
+            SentimentMilestone(
+                iso_date="2024-01-09T21:15:00Z",
+                score=+0.50,
+                confidence=0.70,
+                summary="Compromised SEC X account tweets premature approval; high volatility whipsaw before retraction",
+            ),
+            SentimentMilestone(
+                iso_date="2024-01-10T20:45:00Z",
+                score=+0.98,
+                confidence=0.99,
+                summary="SEC officially approves all 11 Spot Bitcoin ETFs; historic institutional crypto milestone",
             ),
             SentimentMilestone(
                 iso_date="2024-01-11T14:30:00Z",
-                score=-0.25,
+                score=-0.30,
+                confidence=0.85,
+                summary="Day 1 ETF trading goes live ($4.6B volume); heavy GBTC redemptions trigger sell-the-news flush from $49k",
+            ),
+            SentimentMilestone(
+                iso_date="2024-01-12T00:00:00Z",
+                score=+0.25,
                 confidence=0.75,
-                summary="Post-ETF sell-the-news event; heavy GBTC redemption outflows",
+                summary="Orderly ETF absorption; market consolidates around $46k post-launch volatility",
             ),
         ],
     ),
@@ -268,7 +328,7 @@ def get_sentiment_timeline_for_scenario(
         sd = str(start_date).strip()
         if sd.startswith("2022-11"):
             return SCENARIO_SENTIMENT_TIMELINES.get("ftx_collapse")
-        elif sd.startswith("2023-10") or sd.startswith("2024-01"):
+        elif any(sd.startswith(p) for p in ("2023-10", "2023-11", "2023-12", "2024-01")):
             return SCENARIO_SENTIMENT_TIMELINES.get("etf_approval")
         elif sd.startswith("2023-06") or sd.startswith("2023-07") or sd.startswith("2023-08"):
             return SCENARIO_SENTIMENT_TIMELINES.get("volatility_desert")
