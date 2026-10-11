@@ -37,13 +37,14 @@ class AdaptiveZScoreTrigger:
         r_t = (current_price - self.last_price) / self.last_price
         self.last_price = current_price
 
-        if len(self.returns) < 2:
+        if len(self.returns) < 5:
             self.returns.append(r_t)
-            return False
+            return abs(r_t) >= self.return_threshold
 
         mean_r = sum(self.returns) / len(self.returns)
         variance = sum((r - mean_r) ** 2 for r in self.returns) / len(self.returns)
-        std_dev = math.sqrt(variance) if variance > 0 else 1e-6
+        # Floor std_dev to 2 bps to prevent division blowouts on near-flat micro-ticks
+        std_dev = max(math.sqrt(variance), 0.0002)
 
         z_score = abs(r_t - mean_r) / std_dev
 

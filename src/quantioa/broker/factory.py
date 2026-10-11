@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from quantioa.broker.base import BrokerAdapter
 from quantioa.broker.crypto_adapter import CryptoAdapter
+from quantioa.broker.paper_adapter import PaperTradingAdapter
 from quantioa.models.enums import BrokerType
 
 
@@ -20,7 +21,7 @@ def get_broker_adapter(
 
     Args:
         user_id: The user ID (wallet address or internal ID).
-        broker_type: Enum or string (HYPERLIQUID, DYDX).
+        broker_type: Enum or string (HYPERLIQUID, DYDX, PAPER).
 
     Returns:
         Instance of BrokerAdapter.
@@ -36,6 +37,9 @@ def get_broker_adapter(
 
     if broker_type == BrokerType.HYPERLIQUID:
         return CryptoAdapter(user_id=user_id)
+
+    if broker_type == BrokerType.PAPER:
+        return PaperTradingAdapter(user_id=user_id, realistic_matching=True)
 
     if broker_type == BrokerType.DYDX:
         raise NotImplementedError("dYdX adapter not yet implemented")

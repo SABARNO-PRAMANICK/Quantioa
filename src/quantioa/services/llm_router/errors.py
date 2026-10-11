@@ -28,6 +28,7 @@ class ErrorCategory(str, Enum):
     INSUFFICIENT_CREDITS = "insufficient_credits"  # 402 — mark exhausted
     AUTH_ERROR = "auth_error"             # 401/403 — mark disabled
     SERVER_ERROR = "server_error"         # 5xx — short cooldown + try next
+    SERVICE_UNAVAILABLE = "service_unavailable"  # 503 — upstream model down, back off model without key rotation
     TIMEOUT = "timeout"                   # timeout — short cooldown + try next
     CONTEXT_WINDOW = "context_window"     # not retryable on any route
     UNKNOWN = "unknown"                   # unexpected — short cooldown + try next
@@ -103,6 +104,16 @@ def classify_error(exc: Exception) -> ClassifiedError:
             category=ErrorCategory.TIMEOUT,
             message=str(exc),
             retryable_on_other_route=True,
+        )
+
+    # ── 503 Service Unavailable (Upstream Model Outage) ───────────────────
+    if status_code == 503 or ("service unavailable" in exc_str):
+        return ClassifiedError(
+            category=ErrorCategory.SERVICE_UNAVAILABLE,
+            retry_after=retry_after,
+            message=str(exc),
+            status_code=503,
+            retryable_on_other_route=False,  # Upstream model outage: do NOT rotate keys within same model
         )
 
     # ── 5xx Server Errors ─────────────────────────────────────────────────

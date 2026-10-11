@@ -76,6 +76,27 @@ def _get_fallback_router():
 
     _model_cluster = [
         {
+            "model_name": "alpha-generator-routine",
+            "litellm_params": {
+                "model": "gemini/gemini-3.5-flash-lite",
+                "api_key": k,
+                "temperature": 0.0,
+            },
+        }
+        for k in (gemini_keys or [""])
+    ] + [
+        {
+            "model_name": "alpha-generator-anomaly",
+            "litellm_params": {
+                "model": "gemini/gemini-3.7-flash",
+                "api_key": k,
+                "temperature": 0.0,
+                "thinking": {"type": "enabled", "budget_tokens": 1024},
+            },
+        }
+        for k in (gemini_keys or [""])
+    ] + [
+        {
             "model_name": "alpha-generator-primary",
             "litellm_params": {
                 "model": "gemini/gemini-3.5-flash-lite",
@@ -115,7 +136,7 @@ def _get_fallback_router():
         },
     ]
 
-    primary_fallbacks = ["alpha-generator-fallback-gemini"]
+    primary_fallbacks = []
     if settings.openrouter_api_key:
         primary_fallbacks.extend([
             "alpha-generator-fallback-1",
@@ -123,7 +144,11 @@ def _get_fallback_router():
             "alpha-generator-fallback-3",
         ])
 
-    fallbacks = [{"alpha-generator-primary": primary_fallbacks}]
+    fallbacks = [
+        {"alpha-generator-primary": primary_fallbacks},
+        {"alpha-generator-routine": primary_fallbacks},
+        {"alpha-generator-anomaly": ["alpha-generator-routine"] + primary_fallbacks},
+    ]
 
     _fallback_router = Router(
         model_list=_model_cluster,
@@ -142,6 +167,8 @@ _ALIAS_MAP = {
     "alpha-generator-fallback-1": "alpha-generator",
     "alpha-generator-fallback-2": "alpha-generator",
     "alpha-generator-fallback-3": "alpha-generator",
+    "alpha-generator-routine": "alpha-generator-routine",
+    "alpha-generator-anomaly": "alpha-generator-anomaly",
     "sentiment-primary": "sentiment",
 }
 

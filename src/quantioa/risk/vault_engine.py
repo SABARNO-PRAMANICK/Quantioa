@@ -151,3 +151,23 @@ class TwoTierVaultEngine:
         if self.state.total_equity <= 0:
             return 0.0
         return (self.state.total_equity - self.state.vault_floor) / self.state.total_equity * 100.0
+
+    def calculate_cppi_max_exposure(
+        self,
+        cppi_multiplier: float = 3.5,
+        max_leverage: float = 3.0,
+    ) -> float:
+        """Calculate maximum aggregate portfolio exposure via CPPI cushion formula.
+
+        Formula: Max Exposure = min(m * Cushion, L_max * Equity)
+        where Cushion = max(0, Equity - Vault_Floor).
+        If Cushion <= 0, returns 0.0 (capital preservation freeze).
+        """
+        cushion = max(0.0, self.state.total_equity - self.state.vault_floor)
+        if cushion <= 0.0 or self.state.total_equity <= 0.0:
+            return 0.0
+
+        cppi_exposure = cppi_multiplier * cushion
+        leverage_cap = max_leverage * self.state.total_equity
+        return min(cppi_exposure, leverage_cap)
+

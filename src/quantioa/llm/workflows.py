@@ -76,11 +76,18 @@ class TradingDecisionState(TypedDict, total=False):
     current_total_capital: float  # Added for QS-API
     peak_equity: float  # Added for dynamic floor
     recent_candles: list[dict]  # Sliding window of preceding candles
+    trigger_reason: str  # e.g. PERIODIC_60M, CONFIRMED_BREAKOUT, ANOMALY, RETRACTION
+    is_anomaly: bool  # True if anomaly/retraction/breakout triggered
 
     # Agent State Vectors
     macro_state: dict[str, Any]
     sentiment_text: str
     sentiment_score: float
+    intraday_sentiment_score: float
+    macro_sentiment_score: float
+    session_sentiment_score: float
+    sentiment_horizons: dict[str, Any]
+    execution_directive: dict[str, Any]
     sentiment_factors: dict[str, float]
 
     technical_signal: str  # BUY/SELL/HOLD from tech agent
@@ -148,36 +155,53 @@ async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionSt
     macro_state = state.get("macro_state", {})
     indicators = state.get("indicators", {})
     sentiment_score = state.get("sentiment_score", 0.0)
+    intraday_score = state.get("intraday_sentiment_score", sentiment_score)
+    macro_score = state.get("macro_sentiment_score", sentiment_score)
     recent_candles = state.get("recent_candles", [])
 
     try:
-        # Prompt-Level State Injection
+        # Prompt-Level State Injection with Multi-Horizon Relativity
         market_regime = indicators.get("market_regime", "NEUTRAL")
-        # If macro sentiment is strong (|score| >= 0.30), sentiment dictates the structural regime
-        if sentiment_score <= -0.30:
+
+        # Multi-Horizon Confluence Check:
+        # If intraday tape (1h-4h) shows positive bounce while macro (72h) is negative,
+        # an intraday trader must NOT be locked into SHORT_ONLY!
+        if intraday_score >= 0.15 and macro_score <= -0.20:
+            market_regime = "COUNTER_TREND_RELIEF"
+            directional_mode = "TWO_WAY"
+            trend_guidance = (
+                f"Multi-day macro backdrop is restrictive ({macro_score:+.2f}), but immediate intraday tape (1h-4h) "
+                f"is actively bullish ({intraday_score:+.2f}) off support. High-probability LONG scalps are PERMITTED "
+                f"toward overhead resistance ($83,800 - $84,200). Enforce strict invalidation stop loss below local low."
+            )
+        elif intraday_score <= -0.15 and macro_score >= 0.20:
+            market_regime = "INTRADAY_PULLBACK"
+            directional_mode = "TWO_WAY"
+            trend_guidance = (
+                f"Macro backdrop is bullish ({macro_score:+.2f}), but immediate intraday tape is pulling back "
+                f"({intraday_score:+.2f}). Look for oversold bounce entries or short-term hedge scalps."
+            )
+        elif sentiment_score <= -0.30:
             market_regime = "BEARISH"
-        elif sentiment_score >= 0.30:
-            market_regime = "BULLISH"
-
-        macro_state["regime"] = market_regime
-        indicators["market_regime"] = market_regime
-
-        if market_regime == "BULLISH":
-            directional_mode = "LONG_ONLY"
-            trend_guidance = "Focus on identifying high-probability long trend entries. If the market is pulling back or indicators conflict, output HOLD rather than SHORT."
-        elif market_regime == "BEARISH":
             directional_mode = "SHORT_ONLY"
             trend_guidance = "Focus on identifying high-probability short trend entries and breakdowns. If the market is rallying or indicators conflict, output HOLD rather than LONG."
+        elif sentiment_score >= 0.30:
+            market_regime = "BULLISH"
+            directional_mode = "LONG_ONLY"
+            trend_guidance = "Focus on identifying high-probability long trend entries. If the market is pulling back or indicators conflict, output HOLD rather than SHORT."
         else:
             directional_mode = "TWO_WAY"
             trend_guidance = "You may evaluate both LONG and SHORT setups based on technical momentum, volume profile, and sentiment confluence. Output HOLD if confluence is weak."
 
+        macro_state["regime"] = market_regime
+        indicators["market_regime"] = market_regime
+
         dynamic_constraints = f"""
 [EXECUTION ENVELOPE CONSTRAINTS]
-The portfolio is trading under a strict capital preservation mandate.
+The portfolio trades with an intraday edge capturing fast momentum while respecting macro boundaries.
 Micro Hysteresis Regime State: {market_regime}
 Execution Constraint Mode: {directional_mode}
-Macro Sentiment Score: {sentiment_score:.2f}
+Composite Sentiment Score: {sentiment_score:.2f} (Intraday Tape 1h-4h: {intraday_score:+.2f}, Macro 72h: {macro_score:+.2f})
 DIRECTIONAL GUIDANCE: {trend_guidance}
 """
         system_content = opt_prompts.SYSTEM + "\n" + dynamic_constraints
@@ -185,12 +209,17 @@ DIRECTIONAL GUIDANCE: {trend_guidance}
             indicators, macro_state, sentiment_score=sentiment_score, recent_candles=recent_candles
         )
 
+        trigger_reason = state.get("trigger_reason", "PERIODIC_60M")
+        is_anomaly = state.get("is_anomaly", False) or trigger_reason in ("CONFIRMED_BREAKOUT", "ANOMALY", "RETRACTION")
+        target_model = "alpha-generator-anomaly" if is_anomaly else "alpha-generator-routine"
+
         response = await chat_with_reasoning(
             messages=[
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": user_content},
             ],
-            enable_reasoning=True,
+            model=target_model,
+            enable_reasoning=is_anomaly,
             temperature=0.0,
         )
 
@@ -201,11 +230,10 @@ DIRECTIONAL GUIDANCE: {trend_guidance}
         json_reasoning = parsed.get("reasoning", "")
 
         final_reasoning = json_reasoning
-        if not json_reasoning or json_reasoning == "No valid JSON reasoning emitted":
-            if native_reasoning:
-                final_reasoning = f"[Native CoT]: {native_reasoning}"
-            else:
-                final_reasoning = "No reasoning emitted by model."
+        if native_reasoning:
+            final_reasoning = f"{json_reasoning}\n\n[Native CoT]: {native_reasoning}".strip()
+        elif not json_reasoning or json_reasoning == "No valid JSON reasoning emitted":
+            final_reasoning = "No reasoning emitted by model."
 
         return {
             **state,
@@ -259,9 +287,11 @@ async def node_sentiment_agent(state: TradingDecisionState) -> TradingDecisionSt
 
         if sentiment.available:
             logger.info(
-                "Using cached sentiment for %s (score=%.2f, age=%.1fh, stale=%s)",
+                "Using cached sentiment for %s (composite=%.2f, intraday=%.2f, macro=%.2f, age=%.1fh, stale=%s)",
                 symbol,
                 sentiment.score,
+                sentiment.intraday_score,
+                sentiment.macro_score,
                 sentiment.age_hours,
                 sentiment.stale,
             )
@@ -269,6 +299,11 @@ async def node_sentiment_agent(state: TradingDecisionState) -> TradingDecisionSt
                 **state,
                 "sentiment_text": sentiment.summary,
                 "sentiment_score": sentiment.score,
+                "intraday_sentiment_score": sentiment.intraday_score if sentiment.intraday_score != 0.0 else sentiment.score,
+                "macro_sentiment_score": sentiment.macro_score if sentiment.macro_score != 0.0 else sentiment.score,
+                "session_sentiment_score": sentiment.session_score if sentiment.session_score != 0.0 else sentiment.score,
+                "sentiment_horizons": sentiment.time_horizons,
+                "execution_directive": sentiment.execution_directive,
                 "sentiment_factors": {
                     "on_chain_flows": sentiment.factors.on_chain_flows,
                     "global_macro": sentiment.factors.global_macro,

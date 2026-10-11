@@ -7,6 +7,9 @@ import 'react-resizable/css/styles.css';
 
 import { api } from '../lib/api';
 import { getToken } from '../lib/auth';
+import Link from 'next/link';
+import { Activity, ExternalLink, ShieldCheck, Zap } from 'lucide-react';
+import styles from './page.module.css';
 
 // ── Error Boundary for individual widgets ────────────────────────────────────
 class WidgetErrorBoundary extends React.Component {
@@ -20,9 +23,9 @@ class WidgetErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex items-center justify-center h-full w-full text-slate-500 text-sm font-mono">
-          <div className="text-center">
-            <div className="text-2xl mb-2">!</div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", width: "100%", color: "var(--text-muted)", fontSize: "0.85rem", fontFamily: "var(--font-mono)" }}>
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: "1.5rem", marginBottom: "8px" }}>!</div>
             <div>{this.props.fallbackLabel || 'Widget failed to load'}</div>
           </div>
         </div>
@@ -37,33 +40,33 @@ import dynamic from 'next/dynamic';
 
 const EquityCurve = dynamic(() => import('../../components/dashboard/EquityCurve'), {
   ssr: false,
-  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+  loading: () => <div style={{ height: "100%", width: "100%", background: "rgba(255,255,255,0.02)", borderRadius: "8px" }} />,
 });
 const BarReplay = dynamic(() => import('../../components/dashboard/BarReplay'), {
   ssr: false,
-  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+  loading: () => <div style={{ height: "100%", width: "100%", background: "rgba(255,255,255,0.02)", borderRadius: "8px" }} />,
 });
 const WhatIfSimulator = dynamic(() => import('../../components/dashboard/WhatIfSimulator'), {
   ssr: false,
-  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+  loading: () => <div style={{ height: "100%", width: "100%", background: "rgba(255,255,255,0.02)", borderRadius: "8px" }} />,
 });
 const RiskSurface3D = dynamic(() => import('../../components/dashboard/RiskSurface3D'), {
   ssr: false,
-  loading: () => <div className="animate-pulse bg-slate-700/30 rounded h-full w-full" />,
+  loading: () => <div style={{ height: "100%", width: "100%", background: "rgba(255,255,255,0.02)", borderRadius: "8px" }} />,
 });
 
 // KPI Card Component
 const KPICard = ({ title, value, change, isPositive }) => (
-  <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 h-full flex flex-col justify-between">
-    <h3 className="text-slate-400 text-sm font-medium">{title}</h3>
-    <div className="flex items-end justify-between">
-      <div className="text-3xl font-bold text-white">{value}</div>
-      {change !== undefined && (
-        <div className={`text-sm font-semibold flex items-center ${isPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
-          {isPositive ? '↑' : '↓'} {change}
-        </div>
-      )}
+  <div className={styles.metricCard} style={{ height: "100%" }}>
+    <div className={styles.metricHeader}>
+      <span className={styles.metricLabel}>{title}</span>
     </div>
+    <div className={styles.metricValue}>{value}</div>
+    {change !== undefined && (
+      <div className={`${styles.metricMeta} ${isPositive ? styles.positive : styles.negative}`}>
+        {isPositive ? "↑" : "↓"} {change}
+      </div>
+    )}
   </div>
 );
 
@@ -73,7 +76,7 @@ export default function DashboardPage() {
   const [containerWidth, setContainerWidth] = useState(0);
   const containerRef = useRef(null);
 
-  // Measure container width dynamically to prevent GridLayout -1 dimension crash
+  // Measure container width dynamically to prevent GridLayout dimension crash
   const measureWidth = useCallback(() => {
     if (containerRef.current) {
       const w = containerRef.current.offsetWidth;
@@ -84,7 +87,6 @@ export default function DashboardPage() {
   useEffect(() => {
     const timer = setTimeout(() => {
       setMounted(true);
-      // Measure after mount + a frame so layout has settled
       requestAnimationFrame(measureWidth);
     }, 0);
     return () => clearTimeout(timer);
@@ -108,7 +110,6 @@ export default function DashboardPage() {
       try {
         const data = JSON.parse(event.data);
         if (data.type === 'dashboard_update') {
-          // You can use data.prices and data.activeSymbols to update live charts
           console.log("Live Dashboard Update received:", data);
         }
       } catch (err) {
@@ -131,7 +132,7 @@ export default function DashboardPage() {
     { i: 'tools-3drisk', x: 0, y: 8, w: 12, h: 6 },
   ];
 
-  if (!mounted) return <div className="min-h-screen bg-[#050B14]" />;
+  if (!mounted) return <div style={{ minHeight: "100vh" }} />;
 
   // Derive KPI display values from API response (fallback to '—')
   const sharpe = metrics?.sharpeRatio != null ? metrics.sharpeRatio.toFixed(2) : '—';
@@ -140,25 +141,67 @@ export default function DashboardPage() {
   const pf = metrics?.profitFactor != null ? metrics.profitFactor.toFixed(2) : '—';
 
   return (
-    <div className="min-h-screen bg-[#050B14] p-8 text-white font-sans">
-      <div className="flex justify-between items-center mb-8">
+    <div className={styles.dashboard}>
+      <div className={styles.header}>
         <div>
-          <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
+          <h1 className={styles.title}>
             Institutional Dashboard
           </h1>
-          <p className="text-slate-400 mt-1">Crypto Volatility Arbitrage v2</p>
+          <p className={styles.subtitle}>Crypto Volatility Arbitrage v2</p>
         </div>
-        <div className="flex gap-4">
-          <button className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-sm font-medium transition-colors">
+        <div style={{ display: "flex", gap: "10px" }}>
+          <button className={styles.btnReset}>
             Reset Layout
           </button>
-          <button className="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg text-sm font-medium transition-colors shadow-[0_0_15px_rgba(37,99,235,0.3)]">
+          <button className={styles.btnExport}>
             Export Tearsheet
           </button>
         </div>
       </div>
 
-      <div className="layout-container" ref={containerRef}>
+      {/* ── Live Paper Trading Mission Control Hero Banner ── */}
+      <div className={styles.paperHeroBanner}>
+        <div className={styles.paperHeroLeft}>
+          <div className={styles.paperHeroIconBox}>
+            <Activity size={24} />
+          </div>
+          <div>
+            <div className={styles.paperHeroBadgeRow}>
+              <span className={styles.paperHeroBadge}>
+                🟢 Live L1 Paper Trading Active
+              </span>
+              <span className={styles.paperHeroSub}>Hyperliquid Perpetuals • 24/7 Engine</span>
+            </div>
+            <h2 className={styles.paperHeroTitle}>
+              Live Real-Time Market Paper Simulation &amp; Capital Protection
+            </h2>
+            <div className={styles.paperHeroStats}>
+              <div className={styles.statItem}>
+                <span className={styles.statLabel}>Vault Floor:</span>
+                <span className={styles.statValue} style={{ color: "#f59e0b" }}>$42,500.00 (85% Shielded)</span>
+              </div>
+              <span style={{ color: "var(--text-muted)" }}>•</span>
+              <div className={styles.statItem}>
+                <span className={styles.statLabel}>Inactivity Gate:</span>
+                <span className={styles.statValue} style={{ color: "#34d399" }}>ACTIVE (ADX &gt; 20)</span>
+              </div>
+              <span style={{ color: "var(--text-muted)" }}>•</span>
+              <div className={styles.statItem}>
+                <span className={styles.statLabel}>Latency Matcher:</span>
+                <span className={styles.statValue} style={{ color: "var(--text-secondary)" }}>80ms L1 Drift + Book-Walk Slippage</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <Link href="/dashboard/paper-trading" className={styles.btnCta}>
+            <span>Live Mission Control</span>
+            <ExternalLink size={15} />
+          </Link>
+        </div>
+      </div>
+
+      <div ref={containerRef} style={{ width: "100%" }}>
         {containerWidth > 0 ? (
           <GridLayout
             className="layout"
@@ -167,49 +210,49 @@ export default function DashboardPage() {
             rowHeight={80}
             width={containerWidth}
             draggableHandle=".drag-handle"
-            margin={[24, 24]}
+            margin={[20, 20]}
           >
             {/* KPI Row */}
-            <div key="kpi-sharpe" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <div key="kpi-sharpe" className="drag-handle" style={{ cursor: "move" }}>
               <KPICard title="Sharpe Ratio" value={sharpe} change={metrics ? undefined : undefined} isPositive={metrics?.sharpeRatio > 0} />
             </div>
-            <div key="kpi-sortino" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <div key="kpi-sortino" className="drag-handle" style={{ cursor: "move" }}>
               <KPICard title="Sortino Ratio" value={sortino} isPositive={metrics?.sortinoRatio > 0} />
             </div>
-            <div key="kpi-mdd" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <div key="kpi-mdd" className="drag-handle" style={{ cursor: "move" }}>
               <KPICard title="Max Drawdown" value={mdd} isPositive={false} />
             </div>
-            <div key="kpi-profit" className="rounded-xl overflow-hidden cursor-move drag-handle">
+            <div key="kpi-profit" className="drag-handle" style={{ cursor: "move" }}>
               <KPICard title="Profit Factor" value={pf} isPositive={metrics?.profitFactor > 1} />
             </div>
 
             {/* Main Visualizations */}
-            <div key="chart-equity-curve" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
+            <div key="chart-equity-curve" className={`${styles.gridCard} drag-handle`} style={{ cursor: "move" }}>
               <WidgetErrorBoundary fallbackLabel="Equity Curve unavailable">
                 <EquityCurve />
               </WidgetErrorBoundary>
             </div>
 
-            <div key="chart-bar-replay" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
-              <h3 className="text-slate-400 text-sm font-medium mb-4">Historical Replay & Traversal</h3>
-              <div className="h-[calc(100%-2rem)] w-full">
+            <div key="chart-bar-replay" className={`${styles.gridCard} drag-handle`} style={{ cursor: "move" }}>
+              <div className={styles.gridCardHeader}>Historical Replay &amp; Traversal</div>
+              <div style={{ flex: 1, width: "100%", minHeight: 0 }}>
                 <WidgetErrorBoundary fallbackLabel="Bar Replay unavailable">
                   <BarReplay symbol="BTC/USDT" />
                 </WidgetErrorBoundary>
               </div>
             </div>
 
-            <div key="tools-whatif" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move">
-              <h3 className="text-slate-400 text-sm font-medium mb-4">What-If Scenario Simulator</h3>
-              <div className="h-[calc(100%-2rem)] w-full">
+            <div key="tools-whatif" className={`${styles.gridCard} drag-handle`} style={{ cursor: "move" }}>
+              <div className={styles.gridCardHeader}>What-If Scenario Simulator</div>
+              <div style={{ flex: 1, width: "100%", minHeight: 0 }}>
                 <WidgetErrorBoundary fallbackLabel="What-If Simulator unavailable">
                   <WhatIfSimulator baseSharpe={2.45} baseReturn={18.5} baseDD={4.2} />
                 </WidgetErrorBoundary>
               </div>
             </div>
 
-            <div key="tools-3drisk" className="bg-slate-800 rounded-xl border border-slate-700 p-6 drag-handle cursor-move flex flex-col">
-              <div className="flex-grow w-full relative">
+            <div key="tools-3drisk" className={`${styles.gridCard} drag-handle`} style={{ cursor: "move" }}>
+              <div style={{ flex: 1, width: "100%", position: "relative" }}>
                 <WidgetErrorBoundary fallbackLabel="3D Risk Surface unavailable">
                   <RiskSurface3D />
                 </WidgetErrorBoundary>
@@ -217,7 +260,7 @@ export default function DashboardPage() {
             </div>
           </GridLayout>
         ) : (
-          <div className="animate-pulse text-slate-500 text-center py-20">Loading dashboard layout…</div>
+          <div style={{ textAlign: "center", padding: "80px 0", color: "var(--text-muted)" }}>Loading dashboard layout…</div>
         )}
       </div>
     </div>

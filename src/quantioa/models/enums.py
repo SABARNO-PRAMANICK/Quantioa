@@ -31,6 +31,7 @@ class OrderType(str, Enum):
 
 
 class OrderStatus(str, Enum):
+    NEW = "NEW"
     PENDING = "PENDING"
     FILLED = "FILLED"
     PARTIALLY_FILLED = "PARTIALLY_FILLED"
@@ -149,6 +150,7 @@ class UserRole(str, Enum):
 class BrokerType(str, Enum):
     HYPERLIQUID = "HYPERLIQUID"
     DYDX = "DYDX"
+    PAPER = "PAPER"
 
 
 class RiskTolerance(str, Enum):

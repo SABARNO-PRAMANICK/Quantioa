@@ -8,7 +8,8 @@ import { motion } from "framer-motion";
 
 const navItems = [
   { icon: Home, label: "Dashboard", href: "/dashboard" },
-  { icon: MonitorPlay, label: "Live AI Demo", href: "/dashboard/demo" },
+  { icon: Activity, label: "Live Paper Trading", href: "/dashboard/paper-trading" },
+  { icon: MonitorPlay, label: "Historical Scenario Demo", href: "/dashboard/demo" },
   { icon: PieChart, label: "Positions", href: "/dashboard/positions" },
   { icon: Layers, label: "Strategies", href: "/dashboard/strategies" },
   { icon: ShieldAlert, label: "Risk Limits", href: "/dashboard/risk" },
@@ -51,8 +52,8 @@ export function Sidebar() {
 
       <div className={styles.sidebarFooter}>
         <div className={styles.brokerInfo}>
-          <div className={styles.brokerLabel}>Connected Vault</div>
-          <div className={styles.brokerName}>Hyperliquid L1</div>
+          <div className={styles.brokerLabel}>Trading Environment</div>
+          <div className={styles.brokerName} style={{ color: '#34d399', fontWeight: 600 }}>🟢 Live Paper (L1 WS)</div>
         </div>
         <button className={styles.logoutBtn} onClick={() => logout()}>
           <LogOut size={16} />
