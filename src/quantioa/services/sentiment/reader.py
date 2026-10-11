@@ -50,10 +50,10 @@ class SentimentFactors:
 
 @dataclass
 class CachedSentiment:
-    """Sentiment data as seen by the trading agent."""
+    """Sentiment data as seen by the trading agent with multi-horizon relativity."""
 
     symbol: str
-    score: float         # -1.0 to +1.0
+    score: float         # -1.0 to +1.0 (composite/effective score)
     summary: str
     headlines: list[str]
     confidence: float    # 0.0 to 1.0
@@ -63,6 +63,12 @@ class CachedSentiment:
     factors: SentimentFactors = field(default_factory=SentimentFactors.neutral)
     risks: list[str] = field(default_factory=list)
     catalysts: list[str] = field(default_factory=list)
+    time_horizons: dict = field(default_factory=dict)
+    intraday_score: float = 0.0
+    session_score: float = 0.0
+    macro_score: float = 0.0
+    execution_directive: dict = field(default_factory=dict)
+    invalidation_price: float | None = None
 
     @classmethod
     def neutral(cls, symbol: str) -> CachedSentiment:
@@ -79,14 +85,20 @@ class CachedSentiment:
             factors=SentimentFactors.neutral(),
             risks=[],
             catalysts=[],
+            time_horizons={},
+            intraday_score=0.0,
+            session_score=0.0,
+            macro_score=0.0,
+            execution_directive={},
+            invalidation_price=None,
         )
 
 
 class SentimentReader:
     """Read-only sentiment client for the trading agent.
 
-    This class NEVER calls Perplexity Sonar Pro.
-    It only reads what the separate Sentiment Service has cached.
+    This class NEVER calls external APIs on the hot path.
+    It reads cached multi-horizon sentiment directly from Redis/memory cache in <0.05ms.
     """
 
     def __init__(self, cache: SentimentCache) -> None:
@@ -112,6 +124,29 @@ class SentimentReader:
                 "Sentiment for %s is stale (%.1f hrs old)", symbol, age_hours
             )
 
+        time_horizons = data.get("time_horizons", {})
+        intraday_s = float(
+            time_horizons.get("intraday_tape_1h_4h", {}).get(
+                "score", data.get("intraday_score", data.get("score", 0.0))
+            )
+        )
+        session_s = float(
+            time_horizons.get("session_24h", {}).get(
+                "score", data.get("session_score", data.get("score", 0.0))
+            )
+        )
+        macro_s = float(
+            time_horizons.get("macro_72h", {}).get(
+                "score", data.get("macro_score", data.get("score", 0.0))
+            )
+        )
+        exec_dir = data.get("execution_directive", {})
+        inv_px = data.get("invalidation_price")
+        try:
+            inv_px = float(inv_px) if inv_px is not None else None
+        except (ValueError, TypeError):
+            inv_px = None
+
         return CachedSentiment(
             symbol=symbol.upper(),
             score=float(data.get("score", 0.0)),
@@ -124,4 +159,10 @@ class SentimentReader:
             factors=SentimentFactors.from_dict(data.get("factors", {})),
             risks=data.get("risks", []),
             catalysts=data.get("catalysts", []),
+            time_horizons=time_horizons,
+            intraday_score=intraday_s,
+            session_score=session_s,
+            macro_score=macro_s,
+            execution_directive=exec_dir,
+            invalidation_price=inv_px,
         )

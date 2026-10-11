@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from enum import Enum
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from quantioa.models.enums import TradeSide, OrderType, OrderStatus, ProductType, OrderValidity
 
@@ -18,6 +18,8 @@ class EventType(str, Enum):
 
 class BaseEvent(BaseModel):
     """Base class for all system events."""
+
+    model_config = ConfigDict(extra="allow")
 
     type: EventType
     timestamp: float = Field(default_factory=lambda: datetime.now().timestamp())
@@ -52,7 +54,9 @@ class MarketEvent(BaseEvent):
     bid_qty: int | None = None
     ask_qty: int | None = None
     funding_rate: float | None = None  # For perpetual contracts
+    funding_rate_1h: float | None = None  # 1-hour Hyperliquid funding
     mark_price: float | None = None    # Exchange mark price
+    oracle_price: float | None = None  # Hyperliquid oracle price
     is_historical: bool = False
 
     @model_validator(mode="after")

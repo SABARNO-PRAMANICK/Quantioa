@@ -52,7 +52,7 @@ async def list_accounts():
     return {"accounts": [], "message": "Broker accounts — to be implemented"}
 
 
-@app.get("/quotes/{symbol}")
+@app.get("/quotes/{symbol:path}")
 async def get_quote(
     symbol: str, 
     broker: BrokerAdapter = Depends(get_broker)

@@ -103,6 +103,9 @@ class LeaseQueue:
         scope_cooldown = await self._state.get_scope_cooldown_until(deployment.quota_scope)
         if now < scope_cooldown:
             return False
+        model_cooldown = await self._state.get_model_cooldown_until(deployment.model)
+        if now < model_cooldown:
+            return False
         in_flight = await self._get_in_flight(deployment.route_id)
         if in_flight >= deployment.max_concurrency:
             return False

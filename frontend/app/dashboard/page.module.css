@@ -637,3 +637,181 @@
   .killSwitchPanel { flex-direction: column; gap: 16px; text-align: center; }
   .killSwitchLeft { flex-direction: column; }
 }
+
+/* ─── Paper Trading Hero Banner ─────────────────────────────────────────── */
+.paperHeroBanner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  border-radius: 14px;
+  background: rgba(26, 6, 12, 0.97);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.08), inset 0 1px 0 rgba(16, 185, 129, 0.15);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  margin-bottom: 20px;
+}
+
+.paperHeroLeft {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.paperHeroIconBox {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #10b981;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.paperHeroBadgeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.paperHeroBadge {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.15);
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.paperHeroSub {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.paperHeroTitle {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 2px 0 6px;
+}
+
+.paperHeroStats {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.statItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.statLabel {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.statValue {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.btnCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-radius: 8px;
+  background: #10b981;
+  color: #050b14 !important;
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.35);
+  transition: all 0.2s ease;
+  text-decoration: none;
+}
+
+.btnCta:hover {
+  background: #34d399;
+  transform: translateY(-1px);
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.5);
+}
+
+/* ─── Widget Card Container for React-Grid-Layout ─────────────────────────── */
+.gridCard {
+  background: rgba(26, 6, 12, 0.97) !important;
+  border: 1px solid rgba(120, 10, 30, 0.35) !important;
+  border-radius: 12px !important;
+  padding: 20px !important;
+  backdrop-filter: blur(24px) !important;
+  -webkit-backdrop-filter: blur(24px) !important;
+  box-shadow: inset 0 1px 0 rgba(173, 0, 33, 0.08), 0 4px 16px rgba(0, 0, 0, 0.4) !important;
+  overflow: hidden;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.gridCard:hover {
+  border-color: rgba(173, 0, 33, 0.5) !important;
+}
+
+.gridCardHeader {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  font-weight: 500;
+  margin-bottom: 12px;
+}
+
+.btnReset {
+  background: rgba(26, 6, 12, 0.95);
+  border: 1px solid rgba(120, 10, 30, 0.35);
+  color: var(--text-secondary);
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btnReset:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.btnExport {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #fff;
+  padding: 8px 18px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 0 12px rgba(173, 0, 33, 0.35);
+  transition: all 0.2s ease;
+}
+
+.btnExport:hover {
+  background: var(--accent-hover);
+  transform: translateY(-1px);
+}
+

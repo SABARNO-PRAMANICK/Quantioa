@@ -30,22 +30,61 @@ fast_path_guard: FastPathRiskGuard | None = None
 
 async def process_incoming_tick(tick):
     """Callback for every tick received from the broker WS."""
-    t0_ns = time.time_ns()
+    t1_ns = time.time_ns()
     
     # 1. Evaluate Fast-Path Risk Guard (Sub-10ms bypass)
     if fast_path_guard:
         await fast_path_guard.evaluate_tick(tick)
         
-    # 2. Publish to Kafka (Fire & Forget)
+    # 2. Publish to Kafka (Partitioned by symbol with latency chain)
     if market_publisher:
-        # Include T0 for latency tracing in downstream Engine
         if hasattr(tick, "model_dump"):
             tick_dict = tick.model_dump()
         else:
             import dataclasses
             tick_dict = dataclasses.asdict(tick)
-        tick_dict["_t0_kafka_in_ns"] = t0_ns
+        
+        tick_dict["event_type"] = "tick"
+        tick_dict["mark_price"] = getattr(tick, "mark_price", tick_dict.get("close", 0.0))
+        tick_dict["oracle_price"] = getattr(tick, "oracle_price", tick_dict.get("close", 0.0))
+        tick_dict["funding_rate_1h"] = getattr(tick, "funding_rate_1h", 0.0)
+        tick_dict["bid"] = getattr(tick, "bid", tick_dict.get("bid", 0.0))
+        tick_dict["ask"] = getattr(tick, "ask", tick_dict.get("ask", 0.0))
+        tick_dict["_t0_exchange_ns"] = getattr(tick, "_t0_exchange_ns", t1_ns)
+        tick_dict["_t1_ingest_ns"] = getattr(tick, "_t1_ingest_ns", t1_ns)
+        
         await market_publisher.publish_tick(tick_dict)
+
+
+async def process_incoming_order_book(book):
+    """Callback for L2 order book depth updates from WS."""
+    if market_publisher:
+        bids = [(lvl.price, lvl.quantity) for lvl in book.bids]
+        asks = [(lvl.price, lvl.quantity) for lvl in book.asks]
+        payload = {
+            "event_type": "order_book",
+            "symbol": book.symbol,
+            "bids": bids,
+            "asks": asks,
+            "timestamp": book.timestamp,
+            "_t1_ingest_ns": time.time_ns(),
+        }
+        await market_publisher.publish_tick(payload)
+
+
+async def process_incoming_trade(trade):
+    """Callback for public trades from WS."""
+    if market_publisher:
+        payload = {
+            "event_type": "trade",
+            "symbol": trade.symbol,
+            "price": trade.price,
+            "quantity": trade.quantity,
+            "side": trade.side,
+            "timestamp": trade.timestamp,
+            "_t1_ingest_ns": time.time_ns(),
+        }
+        await market_publisher.publish_tick(payload)
 
 
 @asynccontextmanager
@@ -67,6 +106,8 @@ async def lifespan(app: FastAPI):
     
     ws_client = WebSocketStreamer(adapter, symbols=list(CRYPTO_PERP_ASSETS.keys()))
     ws_client.register_callback(process_incoming_tick)
+    ws_client.register_order_book_callback(process_incoming_order_book)
+    ws_client.register_trade_callback(process_incoming_trade)
     
     asyncio.create_task(ws_client.start())
     
@@ -90,13 +131,13 @@ async def health():
     return {"status": "healthy", "service": "data-service"}
 
 
-@app.get("/ohlcv/{symbol}")
+@app.get("/ohlcv/{symbol:path}")
 async def get_ohlcv(symbol: str, interval: str = "1D", limit: int = 100):
     """Get historical OHLCV data."""
     return {"symbol": symbol, "interval": interval, "limit": limit, "data": []}
 
 
-@app.get("/stream/{symbol}")
+@app.get("/stream/{symbol:path}")
 async def stream_info(symbol: str):
     """Get streaming connection info for a symbol."""
     return {"symbol": symbol, "message": "WebSocket streaming — to be implemented"}

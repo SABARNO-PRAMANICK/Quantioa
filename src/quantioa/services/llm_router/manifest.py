@@ -30,6 +30,7 @@ class DeploymentCapabilities:
     supports_reasoning: bool = True
     supports_json_mode: bool = True
     supports_extra_body: bool = True
+    thinking_budget: int = 0
 
 
 @dataclass
@@ -196,6 +197,7 @@ def _validate_manifest(raw: dict[str, Any]) -> RouterManifest:
             supports_reasoning=caps_raw.get("supports_reasoning", True),
             supports_json_mode=caps_raw.get("supports_json_mode", True),
             supports_extra_body=caps_raw.get("supports_extra_body", True),
+            thinking_budget=int(caps_raw.get("thinking_budget", 0)),
         )
 
         deployment = Deployment(

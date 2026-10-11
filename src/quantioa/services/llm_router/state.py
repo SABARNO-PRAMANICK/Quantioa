@@ -29,6 +29,8 @@ ROUTE_COOLDOWN_KEY = PREFIX + "route:{route_id}:cooldown_until"
 ROUTE_ERROR_KEY = PREFIX + "route:{route_id}:last_error"
 ROUTE_FAILURES_KEY = PREFIX + "route:{route_id}:failures"
 SCOPE_COOLDOWN_KEY = PREFIX + "scope:{scope}:cooldown_until"
+MODEL_COOLDOWN_KEY = PREFIX + "model:{model}:cooldown_until"
+MODEL_CONSECUTIVE_503_KEY = PREFIX + "model:{model}:consecutive_503"
 
 
 class RouteStateManager:
@@ -121,6 +123,59 @@ class RouteStateManager:
             return float(val.decode() if isinstance(val, bytes) else val)
         except (ValueError, TypeError):
             return 0.0
+
+    async def set_model_cooldown(
+        self,
+        model: str,
+        cooldown_until: float,
+        consecutive_count: int,
+    ) -> None:
+        """Cool down an entire upstream model and track consecutive 503 failures."""
+        now = time.time()
+        ttl = max(int(cooldown_until - now) + 5, 10)
+        pipe = self._redis.pipeline()
+        pipe.set(
+            MODEL_COOLDOWN_KEY.format(model=model),
+            str(cooldown_until),
+            ex=ttl,
+        )
+        pipe.set(
+            MODEL_CONSECUTIVE_503_KEY.format(model=model),
+            str(consecutive_count),
+            ex=3600,
+        )
+        await pipe.execute()
+
+    async def get_model_cooldown_until(self, model: str) -> float:
+        """Get the cooldown expiry timestamp for an upstream model."""
+        val = await self._redis.get(
+            MODEL_COOLDOWN_KEY.format(model=model)
+        )
+        if val is None:
+            return 0.0
+        try:
+            return float(val.decode() if isinstance(val, bytes) else val)
+        except (ValueError, TypeError):
+            return 0.0
+
+    async def get_model_consecutive_503(self, model: str) -> int:
+        """Get consecutive 503 failure count for an upstream model."""
+        val = await self._redis.get(
+            MODEL_CONSECUTIVE_503_KEY.format(model=model)
+        )
+        if val is None:
+            return 0
+        try:
+            return int(val.decode() if isinstance(val, bytes) else val)
+        except (ValueError, TypeError):
+            return 0
+
+    async def reset_model_503(self, model: str) -> None:
+        """Reset consecutive 503 counter and cooldown for a model upon recovery."""
+        pipe = self._redis.pipeline()
+        pipe.delete(MODEL_COOLDOWN_KEY.format(model=model))
+        pipe.delete(MODEL_CONSECUTIVE_503_KEY.format(model=model))
+        await pipe.execute()
 
     async def mark_exhausted(self, route_id: str, error_msg: str = "") -> None:
         """Mark a route as exhausted (402 insufficient credits)."""

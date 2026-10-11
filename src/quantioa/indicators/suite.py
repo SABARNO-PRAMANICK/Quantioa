@@ -10,6 +10,7 @@ from __future__ import annotations
 import collections
 
 from quantioa.indicators.streaming import (
+    StreamingADX,
     StreamingATR,
     StreamingEfficiencyRatio,
     StreamingEMA,
@@ -47,7 +48,9 @@ class StreamingIndicatorSuite:
 
         # Volatility
         self.atr = StreamingATR(14)
+        self.adx = StreamingADX(14)
         self.keltner = StreamingKeltnerChannel()
+        self._natr_history: collections.deque[float] = collections.deque(maxlen=100)
 
         # Volume & Microstructure
         self.obv = StreamingOBV()
@@ -79,6 +82,10 @@ class StreamingIndicatorSuite:
         # ── Volatility ──
         atr = self.atr.update(tick.high, tick.low, tick.close)
         natr = (atr / tick.close * 100) if tick.close > 0 else 0.0
+        adx = self.adx.update(tick.high, tick.low, tick.close)
+        self._natr_history.append(natr)
+        atr_rank = (sum(1 for v in self._natr_history if v <= natr) / len(self._natr_history) * 100.0) if self._natr_history else 50.0
+
         keltner_upper, keltner_mid, keltner_lower = self.keltner.update(
             tick.high, tick.low, tick.close
         )
@@ -103,6 +110,8 @@ class StreamingIndicatorSuite:
             macd_hist=macd_hist,
             atr=atr,
             natr=natr,
+            adx=adx,
+            atr_rank=atr_rank,
             keltner_upper=keltner_upper,
             keltner_mid=keltner_mid,
             keltner_lower=keltner_lower,
@@ -138,7 +147,9 @@ class StreamingIndicatorSuite:
         self.rsi.reset()
         self.macd.reset()
         self.atr.reset()
+        self.adx.reset()
         self.keltner.reset()
+        self._natr_history.clear()
         self.obv.reset()
         self.vwap.reset()
         self.er.reset()
