@@ -209,7 +209,7 @@ services:
       LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
       AI_MODEL: ${AI_MODEL}
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -335,8 +335,8 @@ services:
       SERVICE_MODULE: quantioa.services.broker.main
       REDIS_URL: redis://redis:6379/7
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
-      UPSTOX_API_KEY: ${UPSTOX_API_KEY}
-      UPSTOX_API_SECRET: ${UPSTOX_API_SECRET}
+      UPSTOX_API_KEY: ${UPSTOX_API_KEY:-}
+      UPSTOX_API_SECRET: ${UPSTOX_API_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -403,7 +403,7 @@ services:
       SENTIMENT_MODE: "auto"
       SENTIMENT_MAX_CALLS: "12"
       SENTIMENT_DAILY_BUDGET: "2.0"
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     volumes:
       - ./src:/app/src:ro
       - ./datasets:/app/datasets:rw
