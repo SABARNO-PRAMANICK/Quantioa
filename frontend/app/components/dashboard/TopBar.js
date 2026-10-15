@@ -71,9 +71,9 @@ export function TopBar() {
           </div>
         )}
         <BrokerStatusBadge />
-        <div className={styles.marketStatus}>
-          <span className={styles.statusDot}></span>
-          <span className={styles.statusText}>NSE Open</span>
+        <div className={styles.marketStatus} title="Hyperliquid L1 24/7 Perpetual Market Stream">
+          <span className={styles.statusDot} style={{ background: '#34d399', boxShadow: '0 0 8px #34d399' }}></span>
+          <span className={styles.statusText} style={{ color: '#34d399', fontWeight: 600 }}>Hyperliquid L1 (24/7)</span>
         </div>
 
         <button className={styles.iconBtn} aria-label="Notifications">

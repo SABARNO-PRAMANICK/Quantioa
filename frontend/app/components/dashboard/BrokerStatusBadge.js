@@ -25,7 +25,22 @@ export function BrokerStatusBadge() {
     return () => clearInterval(interval);
   }, []);
 
-  if (!status) return null;
+  const renderPaperBadge = () => (
+    <div 
+      style={{
+        display: 'flex', alignItems: 'center', gap: '6px',
+        background: 'rgba(16, 185, 129, 0.12)', color: '#34d399',
+        border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '16px',
+        padding: '4px 10px', fontSize: '12px', fontWeight: 600,
+      }}
+      title="Live Paper Trading active on Hyperliquid L1 with realistic matching engine"
+    >
+      <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#34d399', boxShadow: '0 0 6px #34d399' }} />
+      Live Paper Trading
+    </div>
+  );
+
+  if (!status) return renderPaperBadge();
 
   const checkBrokerStatus = (brokerData) => {
     if (!brokerData) return { isConnected: false, isWarning: false, isExpired: false };
@@ -69,14 +84,14 @@ export function BrokerStatusBadge() {
       <div 
         style={{
           display: 'flex', alignItems: 'center', gap: '6px',
-          background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444',
-          border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '16px',
+          background: 'rgba(16, 185, 129, 0.12)', color: '#34d399',
+          border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '16px',
           padding: '4px 10px', fontSize: '12px', fontWeight: 600,
         }}
-        title="No active brokers connected"
+        title="Live Paper Trading active on Hyperliquid L1 with realistic matching engine"
       >
-        <AlertCircle size={14} /> 
-        Vault Disconnected
+        <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#34d399', boxShadow: '0 0 6px #34d399' }} />
+        Live Paper Trading
       </div>
     );
   }

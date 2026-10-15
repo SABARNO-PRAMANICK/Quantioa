@@ -69,6 +69,9 @@ async def call_provider(
     if response_format and deployment.capabilities.supports_json_mode:
         kwargs["response_format"] = response_format
 
+    if deployment.capabilities.thinking_budget and deployment.capabilities.thinking_budget > 0:
+        kwargs["thinking"] = {"type": "enabled", "budget_tokens": deployment.capabilities.thinking_budget}
+
     logger.debug(
         "Calling %s via %s (model=%s)",
         deployment.route_id,

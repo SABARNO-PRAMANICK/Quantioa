@@ -34,10 +34,17 @@ def mock_strategy():
 
 @pytest.fixture(autouse=True)
 def _clean_strategies():
-    """Ensure strategies dict is clean before each test."""
+    """Ensure strategies and dual-trigger gate dicts are clean before each test."""
+    from quantioa.services.trading.main import last_1m_candle_ts, azte_filters, gemini_governor
     strategies.clear()
+    last_1m_candle_ts.clear()
+    azte_filters.clear()
+    gemini_governor.reset()
     yield
     strategies.clear()
+    last_1m_candle_ts.clear()
+    azte_filters.clear()
+    gemini_governor.reset()
 
 
 # ── Health Check ─────────────────────────────────────────────────────────
@@ -49,7 +56,7 @@ def test_health_check():
     assert response.json() == {"status": "healthy", "service": "trading-engine"}
 
 
-# ── Tick Processing ──────────────────────────────────────────────────────
+# ── Tick Processing & Dual-Trigger Architecture ──────────────────────────
 
 
 @pytest.mark.asyncio
@@ -99,15 +106,15 @@ async def test_process_ticks_no_strategy():
 
 
 @pytest.mark.asyncio
-async def test_process_ticks_multiple_messages(mock_strategy):
-    """Multiple messages should each be processed."""
+async def test_process_ticks_multiple_candles(mock_strategy):
+    """Multiple 1m candle intervals (60s apart) should each trigger AI strategy execution."""
     strategies["SYM"] = mock_strategy
 
     messages = []
     for i in range(3):
         msg = MagicMock()
         msg.value = {
-            "symbol": "SYM", "timestamp": i,
+            "symbol": "SYM", "timestamp": 1000 + (i * 60),
             "open": 100, "high": 110, "low": 90, "close": 100 + i, "volume": 1000,
         }
         messages.append(msg)
@@ -122,4 +129,123 @@ async def test_process_ticks_multiple_messages(mock_strategy):
     with patch("quantioa.services.trading.main.kafka_consumer", mock_consumer):
         await process_ticks()
 
+    assert mock_strategy.on_tick.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_sub_ms_ticks_filtered_by_pm_gate(mock_strategy):
+    """Sub-ms ticks arriving within 60s without anomalies must NOT trigger duplicate AI executions."""
+    strategies["SYM_SUB_MS"] = mock_strategy
+
+    messages = []
+    # 5 ticks arriving within 1 second with minor noise
+    for i in range(5):
+        msg = MagicMock()
+        msg.value = {
+            "symbol": "SYM_SUB_MS", "timestamp": 1000.0 + (i * 0.1),
+            "open": 100, "high": 100.1, "low": 99.9, "close": 100.0 + (i * 0.01), "volume": 10,
+        }
+        messages.append(msg)
+
+    async def _aiter():
+        for m in messages:
+            yield m
+
+    mock_consumer = MagicMock()
+    mock_consumer.__aiter__ = lambda self: _aiter()
+
+    with patch("quantioa.services.trading.main.kafka_consumer", mock_consumer):
+        await process_ticks()
+
+    # Only the first tick triggered the 1m candle evaluation; subsequent 4 sub-ms ticks were filtered
+    assert mock_strategy.on_tick.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_sub_ms_anomaly_interrupt_triggers_ai(mock_strategy):
+    """Sub-ms ticks with a severe spread blowout (>15 bps) or AZTE shock MUST trigger an immediate AI interrupt."""
+    strategies["SYM_ANOMALY"] = mock_strategy
+
+    # Message 1: Normal tick
+    msg1 = MagicMock()
+    msg1.value = {
+        "symbol": "SYM_ANOMALY", "timestamp": 1000.0,
+        "open": 100, "high": 101, "low": 99, "close": 100.0, "volume": 50,
+        "bid": 99.99, "ask": 100.01,
+    }
+
+    # Message 2: Arrives 2 seconds later (not 60s) but with a massive spread blowout (20 bps)
+    msg2 = MagicMock()
+    msg2.value = {
+        "symbol": "SYM_ANOMALY", "timestamp": 1002.0,
+        "open": 100, "high": 101, "low": 99, "close": 100.0, "volume": 50,
+        "bid": 99.85, "ask": 100.10,  # spread = 0.25 on 100 = 25 bps > 15 bps threshold
+    }
+
+    messages = [msg1, msg2]
+
+    async def _aiter():
+        for m in messages:
+            yield m
+
+    mock_consumer = MagicMock()
+    mock_consumer.__aiter__ = lambda self: _aiter()
+
+    with patch("quantioa.services.trading.main.kafka_consumer", mock_consumer):
+        await process_ticks()
+
+    # Both ticks trigger: 1st by initial 1m candle, 2nd by sub-ms spread blowout anomaly interrupt
+    assert mock_strategy.on_tick.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_sub_ms_anomaly_cooldown_and_clash_in_process_ticks(mock_strategy):
+    """Verify GeminiRateGovernor in process_ticks enforces 25s cooldown and clash resolution."""
+    strategies["SYM_GOV"] = mock_strategy
+
+    # Message 0: Initial 1m candle at t=1000.0
+    msg0 = MagicMock()
+    msg0.value = {
+        "symbol": "SYM_GOV", "timestamp": 1000.0,
+        "open": 100, "high": 100.1, "low": 99.9, "close": 100.0, "volume": 10,
+        "bid": 99.99, "ask": 100.01,
+    }
+
+    # Message 1: Anomaly at t=1010.0 (spread 25 bps) -> Valid early anomaly call!
+    msg1 = MagicMock()
+    msg1.value = {
+        "symbol": "SYM_GOV", "timestamp": 1010.0,
+        "open": 100, "high": 100.1, "low": 99.9, "close": 100.0, "volume": 10,
+        "bid": 99.85, "ask": 100.10,
+    }
+
+    # Message 2: Anomaly at t=1015.0 (spread 25 bps) -> Gap only 5s < 25s -> Suppressed!
+    msg2 = MagicMock()
+    msg2.value = {
+        "symbol": "SYM_GOV", "timestamp": 1015.0,
+        "open": 100, "high": 100.1, "low": 99.9, "close": 100.0, "volume": 10,
+        "bid": 99.85, "ask": 100.10,
+    }
+
+    # Message 3: Anomaly at t=1057.0 (spread 25 bps) -> Clashes with upcoming 1m candle -> 1m call gets valid flag!
+    msg3 = MagicMock()
+    msg3.value = {
+        "symbol": "SYM_GOV", "timestamp": 1057.0,
+        "open": 100, "high": 100.1, "low": 99.9, "close": 100.0, "volume": 10,
+        "bid": 99.85, "ask": 100.10,
+    }
+
+    messages = [msg0, msg1, msg2, msg3]
+
+    async def _aiter():
+        for m in messages:
+            yield m
+
+    mock_consumer = MagicMock()
+    mock_consumer.__aiter__ = lambda self: _aiter()
+
+    with patch("quantioa.services.trading.main.kafka_consumer", mock_consumer):
+        await process_ticks()
+
+    # Calls: msg0 (initial 1m), msg1 (early anomaly), msg3 (clash promoted 1m). msg2 was suppressed!
     assert mock_strategy.on_tick.call_count == 3

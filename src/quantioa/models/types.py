@@ -28,7 +28,7 @@ from quantioa.models.enums import (
 
 @dataclass(slots=True)
 class Tick:
-    """Single market tick (OHLCV price update)."""
+    """Single market tick (OHLCV price update + BBO & 1h perpetual funding)."""
 
     timestamp: float
     symbol: str
@@ -37,6 +37,11 @@ class Tick:
     low: float
     close: float
     volume: float
+    bid: float = 0.0
+    ask: float = 0.0
+    mark_price: float = 0.0
+    oracle_price: float = 0.0
+    funding_rate_1h: float = 0.0  # Hyperliquid 1-hour hourly funding rate
 
 
 @dataclass(slots=True)
@@ -52,11 +57,23 @@ class Quote:
 
 
 @dataclass(slots=True)
+class PublicTrade:
+    """Public execution print from exchange trade feed."""
+
+    symbol: str
+    price: float
+    quantity: float
+    side: str  # "buy" or "sell"
+    timestamp: float
+    trade_id: str = ""
+
+
+@dataclass(slots=True)
 class OrderBookLevel:
     """Single level in the order book (bid or ask)."""
 
     price: float
-    quantity: int
+    quantity: float
     orders: int = 0
 
 
@@ -100,6 +117,7 @@ class OrderResponse:
     symbol: str
     side: TradeSide
     quantity: int
+    price: float | None = None
     filled_price: float | None = None
     filled_quantity: int = 0
     message: str = ""
@@ -209,6 +227,8 @@ class IndicatorSnapshot:
     # Volatility
     atr: float = 0.0
     natr: float = 0.0
+    adx: float = 25.0
+    atr_rank: float = 50.0
     keltner_upper: float = 0.0
     keltner_mid: float = 0.0
     keltner_lower: float = 0.0

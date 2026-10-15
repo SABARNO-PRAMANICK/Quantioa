@@ -9,9 +9,9 @@ def test_breakeven_ratchet_long():
     assert sl.stop_price < 20000.0
     initial_stop = sl.stop_price
 
-    # Price rises by +$360 (MFE = 360 >= 3.5 * 100 = 350)
+    # Price rises by +$410 (MFE = 410 >= max(3.5*100=350, min_dist*0.8=400) = 400, price >= be_stop + 0.5*min_dist)
     # Breakeven ratchet should activate
-    hit = mgr.update("BTC/USDT", current_price=20360.0, atr=100.0, high=20360.0, low=20000.0)
+    hit = mgr.update("BTC/USDT", current_price=20410.0, atr=100.0, high=20410.0, low=20000.0)
     assert not hit
     assert sl.breakeven_triggered is True
     # Stop should now be entry + friction >= 20000.0
@@ -26,9 +26,9 @@ def test_breakeven_ratchet_short():
     assert sl.stop_price > 20000.0
     initial_stop = sl.stop_price
 
-    # Price drops by -$360 (MFE = 360 >= 3.5 * 100 = 350)
+    # Price drops by -$410 (MFE = 410 >= max(3.5*100=350, min_dist*0.8=400) = 400, price <= be_stop - 0.5*min_dist)
     # Breakeven ratchet should activate
-    hit = mgr.update("BTC/USDT", current_price=19640.0, atr=100.0, high=20000.0, low=19640.0)
+    hit = mgr.update("BTC/USDT", current_price=19590.0, atr=100.0, high=20000.0, low=19590.0)
     assert not hit
     assert sl.breakeven_triggered is True
     # Stop should now be entry - friction <= 20000.0

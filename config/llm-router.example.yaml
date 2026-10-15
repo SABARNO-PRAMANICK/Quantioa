@@ -22,6 +22,15 @@ aliases:
       - openrouter-gemini-pool
       - openrouter-backup-pool
 
+  alpha-generator-routine:
+    fallback_groups:
+      - gemini-free-pool
+
+  alpha-generator-anomaly:
+    fallback_groups:
+      - gemini-reasoning-pool
+      - gemini-free-pool
+
   worker:
     fallback_groups:
       - gemini-free-pool
@@ -70,6 +79,20 @@ deployments:
     quota_scope: gemini-project-02
     max_concurrency: 4
     enabled: true
+
+  - route_id: gemini-01-flash-37
+    alias_group: gemini-reasoning-pool
+    provider: gemini
+    model: gemini/gemini-3.7-flash
+    api_key_env: GEMINI_API_KEY_01
+    priority: 10
+    quota_scope: gemini-project-01
+    max_concurrency: 4
+    enabled: true
+    capabilities:
+      supports_reasoning: true
+      supports_json_mode: true
+      thinking_budget: 1024
 
   - route_id: openrouter-01-gemini
     alias_group: openrouter-gemini-pool

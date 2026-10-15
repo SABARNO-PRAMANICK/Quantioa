@@ -23,21 +23,28 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
 import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from quantioa.config import settings
-from quantioa.llm.client import sentiment_query
 from quantioa.prompts import sentiment as sent_prompts
 from quantioa.services.sentiment.cache import SentimentCache
+from quantioa.services.sentiment.gemini_client import GeminiClient
+from quantioa.services.sentiment.dossier_parser import DossierParser
 
 logger = logging.getLogger(__name__)
 
-# Symbols to track sentiment for
-DEFAULT_SYMBOLS = ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
+# Symbols to track sentiment for (defaults to BTC only unless explicitly configured)
+DEFAULT_SYMBOLS = [
+    s.strip()
+    for s in os.getenv("SENTIMENT_SYMBOLS", "BTC/USDC:USDC").split(",")
+    if s.strip()
+]
 
 
 @dataclass
@@ -71,18 +78,22 @@ class CostTracker:
 class SentimentService:
     """Standalone service that periodically refreshes sentiment cache.
 
-    This is the ONLY component that calls Perplexity Sonar Pro.
+    Supports both live API refresh (Google Gemini 3.8 Flash / Perplexity)
+    and forensic institutional research dossier ingestion.
     """
 
     def __init__(
         self,
         symbols: list[str] | None = None,
-        interval_hours: float = 6.0,
+        interval_hours: float = 8.0,  # 8 hours = 3 times a day (00:00, 08:00, 16:00 UTC)
         mode: str = "auto",
         cache: SentimentCache | None = None,
         redis_url: str | None = None,
     ) -> None:
         self.symbols = symbols or DEFAULT_SYMBOLS
+        env_interval = os.getenv("SENTIMENT_INTERVAL_HOURS")
+        if env_interval:
+            interval_hours = float(env_interval)
         self.interval_seconds = interval_hours * 3600
         self.mode = mode.lower().strip()
 
@@ -98,9 +109,12 @@ class SentimentService:
             self._owns_cache = True
 
         self.cost_tracker = CostTracker(
-            max_calls_per_day=int(os.getenv("SENTIMENT_MAX_CALLS", "12")),
+            max_calls_per_day=int(os.getenv("SENTIMENT_MAX_CALLS", "45")),  # 15 calls * 3 times a day = 45 calls/day
             daily_budget_usd=float(os.getenv("SENTIMENT_DAILY_BUDGET", "2.0")),
         )
+
+        self.gemini_client = GeminiClient()
+        self.dossier_parser = DossierParser(client=self.gemini_client)
 
     def _resolve_mode(self) -> str:
         """Resolve effective mode as intraday or overnight.
@@ -177,7 +191,68 @@ class SentimentService:
         return results
 
     async def refresh_symbol(self, symbol: str) -> bool:
-        """Call Perplexity and cache the result for one symbol."""
+        """Refresh sentiment for one symbol via Gemini 3.8 Flash or Perplexity."""
+        mode = self._resolve_mode()
+
+        # 1. Try Gemini 3.8 Flash Recursive Deep Research (Budget: max 15 LLM API calls, 100% Free)
+        if self.gemini_client.is_configured:
+            try:
+                from quantioa.services.sentiment.deep_research.orchestrator import DeepResearchOrchestrator
+
+                logger.info(
+                    "Executing 15-call recursive deep research for %s via Gemini (%s)...",
+                    symbol,
+                    self.gemini_client.model,
+                )
+                orchestrator = DeepResearchOrchestrator(
+                    client=self.gemini_client,
+                    cache=self.cache,
+                )
+                res = await orchestrator.execute_session(symbol=symbol, max_api_calls=15)
+                logger.info(
+                    "✓ %s recursive deep research cached to Redis (Score: %.2f, LLM calls: %s, Invalidation: %s)",
+                    symbol,
+                    res.get("score"),
+                    res.get("_llm_api_calls", 15),
+                    res.get("invalidation_price"),
+                )
+                return True
+            except Exception as e:
+                logger.warning(
+                    "Gemini recursive deep research failed for %s (%s), trying single prompt fallback",
+                    symbol,
+                    e,
+                )
+                try:
+                    cc_sys = sent_prompts.SYSTEM if mode == "intraday" else sent_prompts.SYSTEM_OVERNIGHT
+                    cc_usr = (
+                        sent_prompts.user_prompt(symbol)
+                        if mode == "intraday"
+                        else sent_prompts.user_prompt_overnight(symbol)
+                    )
+                    parsed = await self.gemini_client.generate_json([
+                        {"role": "system", "content": cc_sys},
+                        {"role": "user", "content": cc_usr},
+                    ])
+                    data = {
+                        "score": float(parsed.get("score", 0.0)),
+                        "summary": str(parsed.get("summary", "")),
+                        "headlines": parsed.get("headlines", []),
+                        "confidence": float(parsed.get("confidence", 0.85)),
+                        "risks": parsed.get("risks", []),
+                        "catalysts": parsed.get("catalysts", []),
+                        "detailed_analysis": str(parsed.get("detailed_analysis", "")),
+                        "factors": self._extract_factors(parsed),
+                        "source": "gemini_3.8_flash",
+                        "model": self.gemini_client.model,
+                        "mode": mode,
+                    }
+                    await self.cache.store(symbol, data)
+                    return True
+                except Exception as fallback_e:
+                    logger.warning("Gemini fallback also failed: %s", fallback_e)
+
+        # 2. Perplexity fallback
         if not self.cost_tracker.can_call():
             logger.warning(
                 "Skipping Perplexity call for %s: Daily budget exhausted (%d/%d calls used)",
@@ -192,8 +267,6 @@ class SentimentService:
             symbol,
             self.cost_tracker.budget_remaining,
         )
-
-        mode = self._resolve_mode()
 
         try:
             raw = await sentiment_query(
@@ -248,6 +321,87 @@ class SentimentService:
         except Exception as e:
             logger.error("✗ Failed to refresh %s: %s", symbol, e, exc_info=True)
             return False
+
+    async def ingest_dossier(
+        self,
+        symbol: str,
+        dossier_text: str,
+        archive_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Ingest and forensically audit an institutional research dossier.
+
+        Extracts 5 canonical factors, invalidation price, catalysts, and risks,
+        commits to Redis cache with 6h TTL, and archives the markdown file.
+        """
+        if self._owns_cache and not self.cache._connected:
+            await self.cache.connect()
+
+        parsed = await self.dossier_parser.parse_dossier(dossier_text, symbol=symbol)
+
+        # Store in Redis/memory cache
+        await self.cache.store(symbol, parsed)
+        logger.info(
+            "✓ Institutional dossier ingested for %s (Score: %.2f, Invalidation: %s)",
+            symbol,
+            parsed.get("score", 0.0),
+            parsed.get("invalidation_price"),
+        )
+
+        # Archive dossier markdown file
+        save_dir = Path("datasets/sentiment_research")
+        save_dir.mkdir(parents=True, exist_ok=True)
+        if archive_path:
+            out_file = Path(archive_path)
+        else:
+            ts = int(time.time())
+            sym_clean = symbol.replace("/", "_").replace(":", "_")
+            out_file = save_dir / f"{sym_clean}_{ts}.md"
+
+        try:
+            out_file.write_text(dossier_text, encoding="utf-8")
+            parsed["_archived_file"] = str(out_file)
+            logger.info("Archived dossier to %s", out_file)
+        except Exception as e:
+            logger.warning("Could not archive dossier to %s: %s", out_file, e)
+
+        return parsed
+
+    async def ingest_dossier_file(
+        self,
+        file_path: str | Path,
+        symbol: str | None = None,
+    ) -> dict[str, Any]:
+        """Ingest a dossier from an existing local file."""
+        p = Path(file_path)
+        if not p.exists():
+            raise FileNotFoundError(f"Dossier file not found: {file_path}")
+
+        text = p.read_text(encoding="utf-8")
+        if not symbol:
+            name = p.stem.upper()
+            if "BTC" in name:
+                symbol = "BTC/USDC:USDC"
+            elif "ETH" in name:
+                symbol = "ETH/USDC:USDC"
+            elif "SOL" in name:
+                symbol = "SOL/USDC:USDC"
+            else:
+                symbol = "BTC/USDC:USDC"
+
+        return await self.ingest_dossier(symbol, text, archive_path=str(p))
+
+    async def run_deep_research(self, symbol: str = "BTC/USDC:USDC") -> dict[str, Any]:
+        """Execute autonomous recursive multi-hop deep research for a symbol."""
+        from quantioa.services.sentiment.deep_research.orchestrator import DeepResearchOrchestrator
+
+        if self._owns_cache and not self.cache._connected:
+            await self.cache.connect()
+
+        orchestrator = DeepResearchOrchestrator(
+            client=self.gemini_client,
+            cache=self.cache,
+        )
+        return await orchestrator.execute_session(symbol=symbol)
 
     @staticmethod
     def _parse_response(raw: str) -> dict:

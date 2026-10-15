@@ -209,6 +209,7 @@ services:
       LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
       AI_MODEL: ${AI_MODEL}
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
     depends_on:
       postgres:
         condition: service_healthy
@@ -218,6 +219,9 @@ services:
         condition: service_healthy
       llm-router:
         condition: service_healthy
+    volumes:
+      - ./src:/app/src:ro
+      - ./datasets:/app/datasets:rw
     networks:
       - backend-net
 
@@ -236,6 +240,9 @@ services:
       REDIS_URL: redis://redis:6379/3
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      HYPERLIQUID_MAINNET: "true"
+    volumes:
+      - ./src:/app/src:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -396,6 +403,10 @@ services:
       SENTIMENT_MODE: "auto"
       SENTIMENT_MAX_CALLS: "12"
       SENTIMENT_DAILY_BUDGET: "2.0"
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+    volumes:
+      - ./src:/app/src:ro
+      - ./datasets:/app/datasets:rw
     depends_on:
       redis:
         condition: service_healthy
