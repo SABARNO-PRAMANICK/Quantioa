@@ -32,6 +32,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from quantioa.config import settings
+from quantioa.llm.client import sentiment_query
 from quantioa.prompts import sentiment as sent_prompts
 from quantioa.services.sentiment.cache import SentimentCache
 from quantioa.services.sentiment.gemini_client import GeminiClient
@@ -89,6 +90,7 @@ class SentimentService:
         mode: str = "auto",
         cache: SentimentCache | None = None,
         redis_url: str | None = None,
+        gemini_client: GeminiClient | None = None,
     ) -> None:
         self.symbols = symbols or DEFAULT_SYMBOLS
         env_interval = os.getenv("SENTIMENT_INTERVAL_HOURS")
@@ -113,7 +115,7 @@ class SentimentService:
             daily_budget_usd=float(os.getenv("SENTIMENT_DAILY_BUDGET", "2.0")),
         )
 
-        self.gemini_client = GeminiClient()
+        self.gemini_client = gemini_client if gemini_client is not None else GeminiClient()
         self.dossier_parser = DossierParser(client=self.gemini_client)
 
     def _resolve_mode(self) -> str:

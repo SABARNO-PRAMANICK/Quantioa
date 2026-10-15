@@ -83,7 +83,7 @@ async def test_sentiment_parsing_valid_json():
         cache = MagicMock(spec=SentimentCache)
         cache.store = AsyncMock()
 
-        service = SentimentService(cache=cache)
+        service = SentimentService(cache=cache, gemini_client=MagicMock(is_configured=False))
         success = await service.refresh_symbol("RELIANCE")
 
         assert success is True
@@ -105,7 +105,7 @@ async def test_sentiment_parsing_markdown_fences():
         cache = MagicMock(spec=SentimentCache)
         cache.store = AsyncMock()
 
-        service = SentimentService(cache=cache)
+        service = SentimentService(cache=cache, gemini_client=MagicMock(is_configured=False))
         success = await service.refresh_symbol("TCS")
 
         assert success is True
@@ -124,7 +124,7 @@ async def test_sentiment_parsing_no_json():
         cache = MagicMock(spec=SentimentCache)
         cache.store = AsyncMock()
 
-        service = SentimentService(cache=cache)
+        service = SentimentService(cache=cache, gemini_client=MagicMock(is_configured=False))
         success = await service.refresh_symbol("WIPRO")
 
         # Should either return False or store a fallback
