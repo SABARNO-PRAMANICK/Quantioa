@@ -11,7 +11,7 @@ import time
 
 import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel
 import uvicorn
 from aiokafka import AIOKafkaConsumer
@@ -89,6 +89,17 @@ swarm_ws_task: asyncio.Task | None = None
 recent_incoming_ticks: deque = deque(maxlen=30)
 recent_ai_deliberations: deque = deque(maxlen=50)
 order_book_bbo: dict[str, dict[str, Any]] = {}
+
+# Rolling per-symbol tick history powering the terminal candle charts
+symbol_tick_history: dict[str, deque] = {}
+SYMBOL_TICK_HISTORY_MAXLEN = 1200
+
+# Tracked perpetual symbols (dashboard universe)
+TRACKED_SYMBOLS = ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
+
+# Short-lived in-process cache for the aggregated news feed widget
+_news_cache: dict[str, object] = {"ts": 0.0, "payload": None}
+NEWS_CACHE_TTL_SECONDS = 90.0
 
 # Active Live Paper Trading Session & Dataset Collector
 active_live_collector: TrajectoryCollector | None = None
@@ -398,6 +409,18 @@ async def process_ticks():
                 "volume": tick.volume,
                 "latency_ms": round(latency_ms, 2),
             })
+
+            # Maintain a deeper per-symbol buffer for candle aggregation
+            hist = symbol_tick_history.get(symbol)
+            if hist is None:
+                hist = deque(maxlen=SYMBOL_TICK_HISTORY_MAXLEN)
+                symbol_tick_history[symbol] = hist
+            hist.append({
+                "timestamp": tick.timestamp or time.time(),
+                "price": tick.close,
+                "volume": tick.volume,
+            })
+
             if active_live_collector:
                 active_live_collector.on_tick(tick, tick.timestamp or time.time())
                 live_session_info["events_count"] += 1
@@ -835,6 +858,16 @@ async def configure_strategy(
     return {"id": strategy_id, "status": new_status, "action": action}
 
 
+def _book_snapshot(symbol: str) -> dict:
+    """Real L2 snapshot derived from the live BBO buffer (empty lists when no feed)."""
+    bbo = order_book_bbo.get(symbol) or {}
+    return {
+        "symbol": symbol,
+        "bids": [{"price": float(b[0]), "size": float(b[1])} for b in (bbo.get("bids") or [])[:5]],
+        "asks": [{"price": float(a[0]), "size": float(a[1])} for a in (bbo.get("asks") or [])[:5]],
+    }
+
+
 async def get_telemetry_snapshot() -> dict:
     """Consolidated telemetry snapshot for Phase 6 Mission Control."""
     current_eq = await paper_adapter.get_equity()
@@ -898,32 +931,9 @@ async def get_telemetry_snapshot() -> dict:
             except Exception:
                 pass
 
-    # Provide realistic fallback ticks if kafka has not sent ticks yet
+    # Live buffers only — empty means the feed has not delivered yet (no synthetic data).
     display_ticks = list(recent_incoming_ticks)
-    if not display_ticks:
-        display_ticks = [
-            {"timestamp": time.time(), "symbol": "BTC/USDC:USDC", "price": 64280.50, "bid": 64278.00, "ask": 64283.00, "spread_bps": 0.78, "funding_rate_1h": 0.0001, "volume": 142.5, "latency_ms": 12.4},
-            {"timestamp": time.time() - 1, "symbol": "ETH/USDC:USDC", "price": 3485.20, "bid": 3484.50, "ask": 3485.90, "spread_bps": 1.20, "funding_rate_1h": 0.00008, "volume": 890.1, "latency_ms": 14.1},
-            {"timestamp": time.time() - 2, "symbol": "SOL/USDC:USDC", "price": 148.60, "bid": 148.55, "ask": 148.65, "spread_bps": 1.45, "funding_rate_1h": 0.00015, "volume": 5210.0, "latency_ms": 11.8},
-        ]
-
-    # Provide realistic fallback deliberations if none generated yet
     display_deliberations = list(recent_ai_deliberations)
-    if not display_deliberations:
-        display_deliberations = [
-            {
-                "timestamp": time.time(),
-                "symbol": "BTC/USDC:USDC",
-                "signal": "HOLD",
-                "confidence": 0.72,
-                "reasoning": "L0_FULL_AI: Range-bound consolidation. RSI 52.4 neutral, MACD momentum steady. Inactivity Gate trend check passed (ADX=24.2).",
-                "sentiment_score": 0.15,
-                "degradation_level": "L0_FULL_AI",
-                "risk_multiplier": 1.0,
-                "latency_ms": 0.85,
-                "advisory_age_sec": 12.0,
-            }
-        ]
 
     return {
         "vault": {
@@ -957,51 +967,14 @@ async def get_telemetry_snapshot() -> dict:
         },
         "incoming_data": {
             "recent_ticks": display_ticks,
-            "order_book": {
-                "symbol": "BTC/USDC:USDC",
-                "bids": [
-                    {"price": float(b[0]), "size": float(b[1])}
-                    for b in order_book_bbo.get("BTC/USDC:USDC", {}).get("bids", [])[:5]
-                ] if (order_book_bbo.get("BTC/USDC:USDC", {}).get("bids")) else [
-                    {"price": round((display_ticks[0]["price"] if display_ticks else 82400.0) - (i * 2.5 + 1.0), 2), "size": round(2.0 + i * 3.1, 2)}
-                    for i in range(5)
-                ],
-                "asks": [
-                    {"price": float(a[0]), "size": float(a[1])}
-                    for a in order_book_bbo.get("BTC/USDC:USDC", {}).get("asks", [])[:5]
-                ] if (order_book_bbo.get("BTC/USDC:USDC", {}).get("asks")) else [
-                    {"price": round((display_ticks[0]["price"] if display_ticks else 82400.0) + (i * 2.5 + 1.0), 2), "size": round(1.8 + i * 2.7, 2)}
-                    for i in range(5)
-                ],
-            },
-            "order_books": {
-                s: {
-                    "symbol": s,
-                    "bids": [
-                        {"price": float(b[0]), "size": float(b[1])}
-                        for b in order_book_bbo.get(s, {}).get("bids", [])[:5]
-                    ] if (order_book_bbo.get(s, {}).get("bids")) else [
-                        {"price": round((paper_adapter._prices.get(s, 100.0)) - (i * (0.0005 * paper_adapter._prices.get(s, 100.0)) + 0.1), 2), "size": round(1.0 + i * 2.0, 2)}
-                        for i in range(5)
-                    ],
-                    "asks": [
-                        {"price": float(a[0]), "size": float(a[1])}
-                        for a in order_book_bbo.get(s, {}).get("asks", [])[:5]
-                    ] if (order_book_bbo.get(s, {}).get("asks")) else [
-                        {"price": round((paper_adapter._prices.get(s, 100.0)) + (i * (0.0005 * paper_adapter._prices.get(s, 100.0)) + 0.1), 2), "size": round(1.0 + i * 2.0, 2)}
-                        for i in range(5)
-                    ],
-                }
-                for s in ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
-            },
+            "order_book": _book_snapshot("BTC/USDC:USDC"),
+            "order_books": {s: _book_snapshot(s) for s in TRACKED_SYMBOLS},
             "indicators": {
                 s: strat.indicators for s, strat in strategies.items() if hasattr(strat, "indicators") and strat.indicators
             },
-            "latest_prices": {
-                s: paper_adapter._prices.get(s, 0.0) for s in ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
-            },
+            "latest_prices": {s: paper_adapter._prices.get(s) for s in TRACKED_SYMBOLS},
             "order_book_bbo": order_book_bbo,
-            "stream_active": True,
+            "stream_active": bool(display_ticks),
         },
         "ai_reasoning": {
             "recent_deliberations": display_deliberations,
@@ -1195,9 +1168,17 @@ class ManualPaperOrderRequest(BaseModel):
 @app.post("/order/manual")
 async def execute_manual_paper_trade(req: ManualPaperOrderRequest):
     """Interactively place a simulated paper trade to test execution and vault mechanics."""
-    cur_px = paper_adapter._prices.get(req.symbol) or (
-        recent_incoming_ticks[0]["price"] if recent_incoming_ticks else 82500.0
-    )
+    cur_px = paper_adapter._prices.get(req.symbol)
+    if not cur_px:
+        tick = next(
+            (t for t in reversed(recent_incoming_ticks) if t.get("symbol") == req.symbol), None
+        )
+        cur_px = tick["price"] if tick else None
+    if not cur_px or cur_px <= 0:
+        raise HTTPException(
+            status_code=503,
+            detail=f"No live price for {req.symbol} yet — cannot simulate an order.",
+        )
     amt = req.amount_usd
     if amt <= 0.0 and req.quantity > 0.0:
         amt = req.quantity * cur_px
@@ -1447,6 +1428,265 @@ async def trigger_deep_research(req: DeepResearchTriggerRequest):
     except Exception as e:
         logger.error("Deep research session failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Deep research failed: {e}")
+
+
+# ── Terminal chart candles ──────────────────────────────────────────────────
+_INTERVAL_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
+
+
+def _bucket_candles(ticks: list[dict], interval_seconds: int, limit: int) -> list[dict]:
+    """Aggregate raw live ticks into OHLCV buckets (epoch-second timestamps)."""
+    buckets: dict[int, dict] = {}
+    for t in ticks:
+        price = float(t.get("price") or 0.0)
+        if price <= 0:
+            continue
+        ts = float(t.get("timestamp") or 0.0)
+        bucket = int(ts // interval_seconds) * interval_seconds
+        row = buckets.get(bucket)
+        if row is None:
+            buckets[bucket] = {
+                "time": bucket,
+                "open": price,
+                "high": price,
+                "low": price,
+                "close": price,
+                "volume": float(t.get("volume") or 0.0),
+            }
+        else:
+            row["high"] = max(row["high"], price)
+            row["low"] = min(row["low"], price)
+            row["close"] = price
+            row["volume"] += float(t.get("volume") or 0.0)
+    return [buckets[k] for k in sorted(buckets)][-limit:]
+
+
+_HYPERLIQUID_INFO_URL = "https://api.hyperliquid.xyz/info"
+_INTERVAL_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}
+_candle_cache: dict[str, dict] = {}
+CANDLE_CACHE_TTL_SECONDS = 55.0
+
+
+async def _fetch_hyperliquid_candles(symbol: str, interval: str, limit: int) -> list[dict]:
+    """Real OHLCV history from the Hyperliquid L1 (the venue) for chart backfill."""
+    key = f"{symbol}|{interval}|{limit}"
+    cached = _candle_cache.get(key)
+    now = time.time()
+    if cached and (now - cached["ts"]) < CANDLE_CACHE_TTL_SECONDS:
+        return cached["candles"]
+
+    coin = symbol.split("/")[0].upper()
+    end_ms = int(now * 1000)
+    start_ms = end_ms - _INTERVAL_MS[interval] * limit
+    payload = {
+        "type": "candleSnapshot",
+        "req": {"coin": coin, "interval": interval, "startTime": start_ms, "endTime": end_ms},
+    }
+    async with httpx.AsyncClient(timeout=6.0) as client:
+        resp = await client.post(_HYPERLIQUID_INFO_URL, json=payload)
+        resp.raise_for_status()
+        raw = resp.json()
+
+    candles = [
+        {
+            "time": int(k["t"] // 1000),
+            "open": float(k["o"]),
+            "high": float(k["h"]),
+            "low": float(k["l"]),
+            "close": float(k["c"]),
+            "volume": float(k["v"]),
+        }
+        for k in raw
+        if isinstance(k, dict) and "t" in k
+    ]
+    _candle_cache[key] = {"ts": now, "candles": candles}
+    return candles
+
+
+@app.get("/api/telemetry/candles/{symbol:path}")
+@app.get("/telemetry/candles/{symbol:path}")
+@app.get("/candles/{symbol:path}")
+async def get_candles(symbol: str, response: Response, interval: str = "1m", limit: int = 300):
+    """OHLCV candles: real Hyperliquid history backfilled + live engine ticks overlaid."""
+    response.headers["Cache-Control"] = "no-store"
+    interval = interval if interval in _INTERVAL_SECONDS else "1m"
+    interval_seconds = _INTERVAL_SECONDS[interval]
+    limit = max(10, min(int(limit), 1000))
+
+    try:
+        backfill = await _fetch_hyperliquid_candles(symbol, interval, limit)
+    except Exception as e:
+        logger.debug("Hyperliquid backfill unavailable for %s: %s", symbol, e)
+        backfill = []
+
+    live = _bucket_candles(list(symbol_tick_history.get(symbol, ())), interval_seconds, limit)
+
+    merged = {c["time"]: c for c in backfill}
+    for c in live:
+        prev = merged.get(c["time"])
+        # Keep the exchange-reported volume when the live tick omits it.
+        if prev and (c.get("volume") or 0) <= 0 and (prev.get("volume") or 0) > 0:
+            c = {**c, "volume": prev["volume"]}
+        merged[c["time"]] = c
+    candles = [merged[t] for t in sorted(merged)][-limit:]
+
+    if live and backfill:
+        source = "hyperliquid+live"
+    elif live:
+        source = "live"
+    elif backfill:
+        source = "hyperliquid"
+    else:
+        source = "unavailable"
+
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "source": source,
+        "candles": candles,
+        "timestamp": time.time(),
+    }
+
+
+# ── Terminal market stats (24h change / funding / OI) ───────────────────────
+_markets_cache: dict[str, object] = {"ts": 0.0, "payload": None}
+MARKETS_CACHE_TTL_SECONDS = 10.0
+
+
+async def _fetch_hyperliquid_markets(symbols: list[str]) -> dict:
+    """Live per-asset market stats from the Hyperliquid L1 (one call for all assets)."""
+    now = time.time()
+    cached = _markets_cache["payload"]
+    if cached is not None and (now - float(_markets_cache["ts"])) < MARKETS_CACHE_TTL_SECONDS:
+        return cached
+
+    async with httpx.AsyncClient(timeout=6.0) as client:
+        resp = await client.post(_HYPERLIQUID_INFO_URL, json={"type": "metaAndAssetCtxs"})
+        resp.raise_for_status()
+        meta, ctxs = resp.json()
+
+    index = {a.get("name"): i for i, a in enumerate(meta.get("universe", []))}
+    markets: dict[str, dict] = {}
+    for sym in symbols:
+        i = index.get(sym.split("/")[0].upper())
+        if i is None or i >= len(ctxs):
+            continue
+        c = ctxs[i]
+        mark = float(c.get("markPx") or c.get("midPx") or 0)
+        prev = float(c.get("prevDayPx") or 0)
+        markets[sym] = {
+            "mark": mark,
+            "prev_day": prev,
+            "change_24h_pct": round((mark - prev) / prev * 100, 2) if prev else None,
+            "funding": float(c.get("funding") or 0),
+            "open_interest": float(c.get("openInterest") or 0),
+            "day_volume_usd": float(c.get("dayNtlVlm") or 0),
+            "oracle": float(c.get("oraclePx") or 0),
+        }
+
+    payload = {"markets": markets, "timestamp": now}
+    _markets_cache["ts"] = now
+    _markets_cache["payload"] = payload
+    return payload
+
+
+@app.get("/api/telemetry/markets")
+@app.get("/telemetry/markets")
+@app.get("/markets")
+async def get_markets():
+    """Live 24h market stats for the tracked perpetuals."""
+    try:
+        return await _fetch_hyperliquid_markets(TRACKED_SYMBOLS)
+    except Exception as e:
+        logger.debug("Hyperliquid market stats unavailable: %s", e)
+        return {"markets": {}, "timestamp": time.time()}
+
+
+# ── Terminal news + per-ticker sentiment ────────────────────────────────────
+_NEWS_KEYWORD_SYMBOLS = [
+    (("btc", "bitcoin"), "BTC/USDC:USDC"),
+    (("eth", "ethereum", "ether"), "ETH/USDC:USDC"),
+    (("sol", "solana"), "SOL/USDC:USDC"),
+]
+_SENTIMENT_SYMBOLS = TRACKED_SYMBOLS
+
+
+def _tag_article_symbols(text: str) -> list[str]:
+    """Lightweight keyword tagging (the analyzer has no NER) mapping text → perp symbols."""
+    lowered = (text or "").lower()
+    return [sym for keys, sym in _NEWS_KEYWORD_SYMBOLS if any(k in lowered for k in keys)]
+
+
+@app.get("/api/telemetry/news")
+@app.get("/telemetry/news")
+@app.get("/news")
+async def get_news(symbols: str | None = None, limit: int = 30):
+    """Article-level crypto news feed tagged with cached per-symbol sentiment."""
+    limit = max(1, min(int(limit), 100))
+    now = time.time()
+
+    cache_age = now - float(_news_cache["ts"])
+    if _news_cache["payload"] is None or cache_age >= NEWS_CACHE_TTL_SECONDS:
+        try:
+            import feedparser  # noqa: F401
+        except ImportError:
+            return {
+                "available": False,
+                "hint": "RSS parser unavailable; install feedparser in the trading-engine image.",
+                "articles": [],
+                "by_symbol": {},
+            }
+        from quantioa.services.sentiment.deep_research.search_provider import SearchProvider
+
+        keywords = None
+        if symbols:
+            keywords = [s.strip().lower() for s in symbols.split(",") if s.strip()]
+        try:
+            provider = SearchProvider()
+            _news_cache["payload"] = await provider.fetch_rss_headlines(keywords)
+            _news_cache["ts"] = now
+        except Exception as e:
+            logger.warning("News feed fetch failed: %s", e)
+            _news_cache["payload"] = []
+
+    articles = list(_news_cache["payload"] or [])
+
+    by_symbol: dict[str, dict] = {}
+    for sym in _SENTIMENT_SYMBOLS:
+        data = await sentiment_cache.get(sym)
+        age = await sentiment_cache.get_age_seconds(sym)
+        if not data:
+            by_symbol[sym] = {"available": False, "score": 0.0}
+            continue
+        by_symbol[sym] = {
+            "available": True,
+            "score": float(data.get("score", 0.0)),
+            "confidence": float(data.get("confidence", 0.0)),
+            "stale": age is not None and age > 8 * 3600,
+            "age_seconds": round(age, 1) if age is not None else 0.0,
+            "summary": data.get("summary", ""),
+            "catalysts": data.get("catalysts", []),
+            "risks": data.get("risks", []),
+            "factors": data.get("factors", {}),
+        }
+
+    tagged: list[dict] = []
+    for item in articles[:limit]:
+        tags = _tag_article_symbols(f"{item.get('title', '')} {item.get('snippet', '')}")
+        primary = tags[0] if tags else None
+        tagged.append({
+            **item,
+            "symbols": tags,
+            "sentiment_score": by_symbol.get(primary, {}).get("score") if primary else None,
+        })
+
+    return {
+        "available": True,
+        "count": len(tagged),
+        "articles": tagged,
+        "by_symbol": by_symbol,
+        "timestamp": now,
+    }
 
 
 if __name__ == "__main__":

@@ -100,12 +100,14 @@ class SearchProvider:
                         link = getattr(entry, "link", "")
                         text_to_check = f"{title} {summary}".lower()
                         if any(k in text_to_check for k in keywords):
+                            published = str(getattr(entry, "published", "") or "")
                             clean_summary = re.sub(r"<[^>]+>", "", summary).strip()
                             found.append({
                                 "title": title,
                                 "snippet": clean_summary[:300],
                                 "url": link,
                                 "source": name,
+                                "published": published,
                             })
                 except Exception as ex:
                     logger.debug("Failed parsing RSS feed %s: %s", name, ex)
