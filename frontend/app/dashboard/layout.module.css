@@ -18,6 +18,52 @@
   flex-direction: column;
   padding: 24px 0;
   z-index: 10;
+  transition: width 0.22s ease;
+  overflow: hidden;
+}
+
+.sidebarCollapsed {
+  width: 64px;
+}
+
+.logoContainerCollapsed {
+  justify-content: center;
+  padding: 0 0 32px;
+}
+
+.navItemCollapsed {
+  justify-content: center;
+  padding: 12px 0;
+}
+
+.sidebarFooterCollapsed {
+  align-items: center;
+  padding: 16px 8px;
+}
+
+.topbarLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sidebarToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid rgba(120, 10, 30, 0.3);
+  color: var(--text-secondary);
+  transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.sidebarToggle:hover {
+  color: var(--text-primary);
+  border-color: var(--red-600);
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .logoContainer {

@@ -105,3 +105,4 @@ logs/
 _agents/
 _agent/
 *.zip
+.commandcode
