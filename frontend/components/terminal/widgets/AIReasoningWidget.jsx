@@ -14,6 +14,7 @@ function signalPill(signal) {
 
 export default function AIReasoningWidget({ onClose }) {
   const { telemetry, selectedSymbol, actions } = useTerminal();
+  const active = !!telemetry?.session?.is_active;
   const ai = telemetry?.ai_reasoning || {};
   const deliberations = ai.recent_deliberations || [];
   const latest =
@@ -38,12 +39,25 @@ export default function AIReasoningWidget({ onClose }) {
     <WidgetFrame
       title={`AI Reasoning · ${baseAsset(selectedSymbol)}`}
       icon={Brain}
-      badge={latest?.degradation_level || "—"}
+      badge={active ? latest?.degradation_level || "—" : "IDLE"}
       onClose={onClose}
     >
-      <button type="button" className={styles.stripBtn} disabled={busy} onClick={trigger} style={{ marginBottom: 10 }}>
+      <button
+        type="button"
+        className={styles.stripBtn}
+        disabled={busy || !active}
+        onClick={trigger}
+        style={{ marginBottom: 10 }}
+        title={active ? "Trigger an immediate multi-agent evaluation" : "Start the live paper session first"}
+      >
         {busy ? <RefreshCw size={13} /> : <Sparkles size={13} />} Trigger CoT Deliberation
       </button>
+
+      {!active && latest ? (
+        <div className={`${styles.note} ${styles.muted}`} style={{ marginBottom: 8 }}>
+          Session ended — showing the last run. Start a fresh run to resume deliberation.
+        </div>
+      ) : null}
 
       {latest ? (
         <div className={styles.cotBox}>
@@ -74,7 +88,7 @@ export default function AIReasoningWidget({ onClose }) {
         </div>
       ) : (
         <div className={`${styles.note} ${styles.muted}`} style={{ marginBottom: 10 }}>
-          No deliberation yet — trigger one above.
+          {active ? "No deliberation yet — trigger one above." : "Session idle — start live paper trading to begin AI deliberation."}
         </div>
       )}
 

@@ -166,3 +166,26 @@ class AdvisoryCache:
     def set_local_advisory(self, advisory: AdvisoryState) -> None:
         """Directly update the in-memory cache (for synchronous test harness)."""
         self._local_cache[advisory.symbol] = advisory
+
+    async def clear(self, symbols: list[str] | None = None) -> None:
+        """Drop advisory state (in-memory + Redis) so a cold start shows no stale AI output.
+
+        Passing `symbols` clears just those keys; `None` scans and clears every
+        `advisory:*` key. Never touches the news/sentiment caches.
+        """
+        self._local_cache.clear()
+        self._emergency_mode = False
+        if self._redis is None:
+            return
+        try:
+            if symbols:
+                keys = [f"{self.REDIS_KEY_PREFIX}{s}" for s in symbols]
+            else:
+                keys = []
+                async for k in self._redis.scan_iter(match=f"{self.REDIS_KEY_PREFIX}*"):
+                    keys.append(k)
+            if keys:
+                await self._redis.delete(*keys)
+            logger.info("Advisory cache cleared (%d keys)", len(keys))
+        except Exception as e:
+            logger.warning("Failed to clear advisory cache: %s", e)

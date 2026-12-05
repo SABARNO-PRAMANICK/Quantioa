@@ -75,6 +75,25 @@ class InactivityGate:
         now = timestamp if timestamp is not None else time.time()
         self._last_eval_time = now
 
+        # Warm-up / missing data: an ADX of 0 means the indicator has not seen
+        # enough bars yet — that is NOT a chop regime.
+        #
+        # Fail-OPEN on purpose: we must never block trading because a metric is
+        # unavailable, and a previously-locked gate must not be able to stay
+        # locked forever simply because ADX never warms up.
+        if adx is None or adx <= 0.0:
+            self._is_entry_allowed = True
+            self._chop_detected = False
+            self._recovery_start_time = None
+            return GateStatus(
+                is_entry_allowed=True,
+                is_chop=False,
+                adx=0.0,
+                atr_rank=0.0,
+                recovery_seconds_remaining=0.0,
+                reason="Indicator warm-up (ADX unavailable) — entries permitted.",
+            )
+
         # Normalize atr_rank to 0-100
         norm_atr_rank = atr_rank * 100.0 if atr_rank <= 1.0 else atr_rank
 

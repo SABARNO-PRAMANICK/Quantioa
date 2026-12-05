@@ -15,11 +15,12 @@ import {
 } from "lucide-react";
 
 import { TerminalProvider, useTerminal, SYMBOLS, baseAsset } from "../../../components/terminal/TerminalProviders";
+import ControlBar from "../../../components/terminal/ControlBar";
 import { WIDGETS, DEFAULT_LAYOUT, DEFAULT_ENABLED, widgetById } from "../../../components/terminal/widgetRegistry";
 import styles from "../../../components/terminal/terminal.module.css";
 
-const LAYOUT_KEY = "terminal:paper-trading:layout:v1";
-const ENABLED_KEY = "terminal:paper-trading:enabled:v1";
+const LAYOUT_KEY = "terminal:paper-trading:layout:v3";
+const ENABLED_KEY = "terminal:paper-trading:enabled:v3";
 
 const CITIES = [
   { code: "NY", tz: "America/New_York" },
@@ -294,6 +295,7 @@ function TerminalShell() {
   return (
     <div className={styles.terminal}>
       <StatusStrip />
+      <ControlBar />
 
       {message ? (
         <div className={`${styles.toast} ${message.type === "success" ? styles.toastOk : styles.toastErr}`}>
@@ -310,9 +312,9 @@ function TerminalShell() {
               className="terminal-layout"
               layout={gridLayout}
               cols={12}
-              rowHeight={40}
+              rowHeight={36}
               width={width}
-              margin={[8, 8]}
+              margin={[8, 6]}
               draggableHandle=".widgetDragHandle"
               onLayoutChange={onLayoutChange}
             >

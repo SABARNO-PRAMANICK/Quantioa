@@ -9,6 +9,7 @@ import { fmtUsd, fmtNum } from "../helpers";
 
 export default function ExecutionBookWidget({ onClose }) {
   const { telemetry, selectedSymbol, actions } = useTerminal();
+  const active = !!telemetry?.session?.is_active;
   const [side, setSide] = useState("BUY");
   const [amount, setAmount] = useState(2500);
   const [busy, setBusy] = useState(false);
@@ -103,11 +104,16 @@ export default function ExecutionBookWidget({ onClose }) {
           </div>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !active}
             className={`${styles.submitBtn} ${side === "BUY" ? styles.submitBuy : styles.submitSell}`}
             onClick={submit}
+            title={active ? undefined : "Start the live paper session first"}
           >
-            {busy ? "Matching against L2 depth…" : `EXECUTE ${side} ${baseAsset(selectedSymbol)} · ${fmtUsd(amount, 0)}`}
+            {busy
+              ? "Matching against L2 depth…"
+              : active
+                ? `EXECUTE ${side} ${baseAsset(selectedSymbol)} · ${fmtUsd(amount, 0)}`
+                : "START SESSION TO TRADE"}
           </button>
         </div>
       </div>

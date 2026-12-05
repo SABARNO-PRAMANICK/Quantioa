@@ -15,16 +15,21 @@ const FACTORS = [
   ["derivatives_positioning", "Derivatives"],
 ];
 
-const TABS = ["GLOBAL", ...SYMBOLS.map(baseAsset)];
+const TABS = ["WORLD", "GLOBAL", ...SYMBOLS.map(baseAsset)];
 
 export default function NewsSentimentWidget({ onClose }) {
   const { news, sentimentBySymbol } = useTerminal();
-  const [tab, setTab] = useState("GLOBAL");
+  const [tab, setTab] = useState("WORLD");
 
   const tabSymbol = SYMBOLS.find((s) => baseAsset(s) === tab) || null;
   const articles = news?.articles || [];
+  const global = news?.global || {};
   const filtered =
-    tab === "GLOBAL" ? articles : articles.filter((a) => (a.symbols || []).includes(tabSymbol));
+    tab === "WORLD"
+      ? articles.filter((a) => a.geopolitical)
+      : tab === "GLOBAL"
+        ? articles
+        : articles.filter((a) => (a.symbols || []).includes(tabSymbol));
 
   const sent = normalizeSentiment(
     tabSymbol ? newsSentiment(news, tabSymbol) || readerSentiment(sentimentBySymbol, tabSymbol) : null
@@ -44,6 +49,29 @@ export default function NewsSentimentWidget({ onClose }) {
           </button>
         ))}
       </div>
+
+      {global.geo_score != null ? (
+        <div className={styles.newsMeta} style={{ marginBottom: 6, flexWrap: "wrap" }}>
+          <span className={styles.newsSource}>GEO SCORE</span>
+          <span className={`${styles.pill} ${global.geo_score >= 0 ? styles.pillGreen : styles.pillRed}`}>
+            {fmtNum(global.geo_score, 2)} · {global.tone_label}
+          </span>
+          <span className={styles.muted}>
+            {global.positive}↑ / {global.negative}↓ · {global.geopolitical_count} geo
+          </span>
+          <span className={`${styles.pill} ${styles.pillMuted}`} title="Materially relevant vs. filtered-out noise">
+            {global.material_count ?? "—"} material / {global.noise_count ?? "—"} noise
+          </span>
+          {global.fear_greed != null ? (
+            <span className={`${styles.pill} ${global.fear_greed >= 50 ? styles.pillGreen : styles.pillRed}`}>
+              F&amp;G {global.fear_greed} {global.fear_greed_label}
+            </span>
+          ) : null}
+          {global.btc_dominance != null ? (
+            <span className={`${styles.pill} ${styles.pillMuted}`}>BTC.D {fmtNum(global.btc_dominance, 1)}%</span>
+          ) : null}
+        </div>
+      ) : null}
 
       {news && news.available === false ? (
         <div className={`${styles.note} ${styles.amber}`}>{news.hint || "News feed unavailable."}</div>
@@ -66,6 +94,11 @@ export default function NewsSentimentWidget({ onClose }) {
                 {a.sentiment_score != null ? (
                   <span className={`${styles.pill} ${a.sentiment_score >= 0 ? styles.pillGreen : styles.pillRed}`}>
                     {fmtNum(a.sentiment_score, 2)}
+                  </span>
+                ) : null}
+                {a.tone ? (
+                  <span className={`${styles.pill} ${a.tone > 0 ? styles.pillGreen : styles.pillRed}`}>
+                    tone {fmtNum(a.tone, 2)}
                   </span>
                 ) : null}
               </div>

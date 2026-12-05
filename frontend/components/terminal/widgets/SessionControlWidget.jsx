@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { PlayCircle, ShieldAlert, ShieldCheck, RefreshCw, AlertTriangle } from "lucide-react";
+import { Timer } from "lucide-react";
 import WidgetFrame from "../WidgetFrame";
 import { useTerminal } from "../TerminalProviders";
 import styles from "../terminal.module.css";
@@ -12,39 +12,47 @@ const clock = (sec) => {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 };
 
+/**
+ * Session Telemetry — read-only view of the live paper run.
+ * Starting / ending the run lives in the control bar above the workspace,
+ * so this widget deliberately carries no action buttons.
+ */
 export default function SessionControlWidget({ onClose }) {
-  const { telemetry, actions } = useTerminal();
+  const { telemetry } = useTerminal();
   const session = telemetry?.session || {};
-  const defense = telemetry?.advisory?.emergency_defense_active;
   const [elapsed, setElapsed] = useState(0);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!session.is_active || !session.started_at) {
-      setElapsed(0);
-      return undefined;
-    }
+    if (!session.is_active || !session.started_at) return undefined;
     const tick = () => setElapsed(Math.max(0, Math.floor(Date.now() / 1000 - session.started_at)));
-    tick();
+    const raf = requestAnimationFrame(tick);
     const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(t);
+    };
   }, [session.is_active, session.started_at]);
 
-  const run = (fn) => async () => {
-    setBusy(true);
-    try {
-      await fn();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const elapsedSeconds = session.is_active ? elapsed : 0;
 
   return (
-    <WidgetFrame title="Session Control" icon={PlayCircle} badge={session.is_active ? "RECORDING" : "STANDBY"} onClose={onClose}>
-      <div className={styles.metricGrid} style={{ marginBottom: 10 }}>
+    <WidgetFrame
+      title="Session Telemetry"
+      icon={Timer}
+      badge={session.is_active ? "RECORDING" : "STANDBY"}
+      onClose={onClose}
+    >
+      <div className={styles.kvRow}>
+        <span className={styles.kvKey}>State</span>
+        <span className={`${styles.kvVal} ${session.is_active ? styles.up : styles.muted}`}>
+          {session.is_active ? "● RUNNING" : "○ IDLE"}
+        </span>
+      </div>
+
+      <div className={styles.metricGrid} style={{ margin: "8px 0" }}>
         <div className={styles.metricCard}>
           <div className={styles.metricLabel}>Elapsed</div>
-          <div className={styles.metricValue}>{clock(elapsed)}</div>
+          <div className={styles.metricValue}>{clock(elapsedSeconds)}</div>
         </div>
         <div className={styles.metricCard}>
           <div className={styles.metricLabel}>1m Events</div>
@@ -56,39 +64,13 @@ export default function SessionControlWidget({ onClose }) {
         </div>
       </div>
 
-      <div className={`${styles.kvRow}`}>
+      <div className={styles.kvRow}>
         <span className={styles.kvKey}>Run ID</span>
-        <span className={`${styles.kvVal} ${styles.purple}`}>{session.session_id || "live_paper_standby"}</span>
+        <span className={`${styles.kvVal} ${styles.purple}`}>{session.session_id || "—"}</span>
       </div>
 
-      <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-        {!session.is_active ? (
-          <button className={styles.stripBtn} disabled={busy} onClick={run(actions.startSession)}>
-            <PlayCircle size={14} /> Start Run
-          </button>
-        ) : (
-          <button className={`${styles.stripBtn} ${styles.stripBtnActive}`} disabled={busy} onClick={run(actions.stopSession)}>
-            <PlayCircle size={14} /> Stop &amp; Commit
-          </button>
-        )}
-        <button className={styles.stripBtn} disabled={busy} onClick={run(actions.refresh)}>
-          <RefreshCw size={14} /> Refresh
-        </button>
-      </div>
-
-      <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-        {defense ? (
-          <button className={styles.stripBtn} disabled={busy} onClick={run(() => actions.toggleDefense(false))}>
-            <ShieldCheck size={14} /> Reset Defense
-          </button>
-        ) : (
-          <button className={styles.stripBtn} disabled={busy} onClick={run(() => actions.toggleDefense(true))}>
-            <ShieldAlert size={14} /> Arm L4 Defense
-          </button>
-        )}
-        <button className={`${styles.stripBtn} ${styles.stripBtnDanger}`} disabled={busy} onClick={run(actions.emergencyFlatten)}>
-          <AlertTriangle size={14} /> Emergency Flatten
-        </button>
+      <div className={`${styles.note} ${styles.muted}`} style={{ marginTop: 8 }}>
+        Start / end the live paper run from the control bar above the workspace.
       </div>
     </WidgetFrame>
   );
