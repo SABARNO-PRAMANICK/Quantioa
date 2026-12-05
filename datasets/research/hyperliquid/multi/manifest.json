@@ -1,0 +1,53 @@
+{
+  "fetched_at": 1792237722.9791765,
+  "coins": {
+    "BTC": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "ETH": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "SOL": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "XRP": {
+      "funding": 29217,
+      "candles_8h": 3705
+    },
+    "DOGE": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "ADA": {
+      "funding": 26189,
+      "candles_8h": 3705
+    },
+    "AVAX": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "LINK": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "LTC": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "BCH": {
+      "funding": 28926,
+      "candles_8h": 3705
+    },
+    "ARB": {
+      "funding": 29478,
+      "candles_8h": 3705
+    },
+    "OP": {
+      "funding": 29478,
+      "candles_8h": 3705
+    }
+  }
+}

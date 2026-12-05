@@ -9,7 +9,7 @@ Handles:
 """
 
 from fastapi import FastAPI
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import asyncio
 import os
 import time
@@ -27,6 +27,37 @@ market_publisher: MarketDataPublisher | None = None
 from quantioa.broker.websocket_stream import WebSocketStreamer
 ws_client: WebSocketStreamer | None = None
 fast_path_guard: FastPathRiskGuard | None = None
+streamer_task: asyncio.Task | None = None
+streamer_watchdog_task: asyncio.Task | None = None
+
+
+async def _streamer_watchdog(ws: "WebSocketStreamer") -> None:
+    """Restart the market-data streamer if it goes silent — never stay blind.
+
+    Protects against any silent stream death (supervisor bug, DNS outage, GC,
+    zombie sockets). Restarts the whole streamer task when no message has
+    arrived for >120s.
+    """
+    global streamer_task
+    while True:
+        try:
+            await asyncio.sleep(20.0)
+            last = float(getattr(ws, "_last_message_time", 0.0) or 0.0)
+            stale = (time.time() - last) if last else 1e9
+            if stale > 120.0:
+                logger.critical(
+                    "MARKET DATA FEED STALE for %.0fs — restarting streamer", stale
+                )
+                ws._running = False
+                ws._restart_requested = False
+                await ws._cancel_subtasks()
+                ws._running = True
+                ws._last_message_time = time.time()
+                streamer_task = asyncio.create_task(ws.start())
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("Streamer watchdog error: %s", exc)
 
 async def process_incoming_tick(tick):
     """Callback for every tick received from the broker WS."""
@@ -90,6 +121,7 @@ async def process_incoming_trade(trade):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global market_publisher, ws_client, fast_path_guard
+    global streamer_task, streamer_watchdog_task
     
     # 1. Start Kafka Publisher
     market_publisher = MarketDataPublisher(topic="market_data")
@@ -109,10 +141,17 @@ async def lifespan(app: FastAPI):
     ws_client.register_order_book_callback(process_incoming_order_book)
     ws_client.register_trade_callback(process_incoming_trade)
     
-    asyncio.create_task(ws_client.start())
-    
+    # Strong references: asyncio only keeps weak refs to tasks, and unreferenced
+    # tasks can be garbage-collected mid-flight (silent feed death).
+    streamer_task = asyncio.create_task(ws_client.start())
+    streamer_watchdog_task = asyncio.create_task(_streamer_watchdog(ws_client))
+
     yield
-    
+
+    if streamer_watchdog_task and not streamer_watchdog_task.done():
+        streamer_watchdog_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await streamer_watchdog_task
     if ws_client:
         await ws_client.stop()
     await adapter.disconnect()

@@ -15,6 +15,8 @@ function Row({ k, v, cls }) {
   );
 }
 
+const px = (v) => (v != null && v > 0 ? fmtUsd(v) : "—");
+
 export default function QuoteWidget({ onClose }) {
   const { telemetry, selectedSymbol, markets } = useTerminal();
   const mkt = marketOf(markets, selectedSymbol);
@@ -22,10 +24,12 @@ export default function QuoteWidget({ onClose }) {
   const ticks = ticksFor(telemetry, selectedSymbol);
   const chg = mkt?.change_24h_pct ?? null;
   const { bid, ask } = bestBidAsk(telemetry, selectedSymbol);
-  const highs = ticks.map((t) => t.price);
-  const high = highs.length ? Math.max(...highs) : null;
-  const low = highs.length ? Math.min(...highs) : null;
+
   const lastTick = ticks[ticks.length - 1];
+  const bufferPrices = ticks.map((t) => t.price);
+  const high = lastTick?.high || (bufferPrices.length ? Math.max(...bufferPrices) : null);
+  const low = lastTick?.low || (bufferPrices.length ? Math.min(...bufferPrices) : null);
+  const open = lastTick?.open || null;
   const ind = telemetry?.incoming_data?.indicators?.[selectedSymbol] || {};
 
   return (
@@ -43,20 +47,19 @@ export default function QuoteWidget({ onClose }) {
         </div>
       </div>
 
-      <div className={styles.quoteGrid}>
-        <Row k="Bid" v={fmtUsd(bid)} cls={styles.up} />
-        <Row k="Ask" v={fmtUsd(ask)} cls={styles.down} />
-        <Row k="High (buffer)" v={fmtUsd(high)} />
-        <Row k="Low (buffer)" v={fmtUsd(low)} />
-        <Row k="Funding (1h)" v={mkt?.funding != null ? `${fmtNum(mkt.funding * 100, 4)}%` : "—"} cls={styles.purple} />
-        <Row k="Open interest" v={mkt?.open_interest != null ? fmtNum(mkt.open_interest, 0) : "—"} />
-        <Row k="24h volume" v={fmtUsdCompact(mkt?.day_volume_usd)} />
-        <Row k="Spread" v={lastTick?.spread_bps != null ? `${fmtNum(lastTick.spread_bps, 2)} bps` : "—"} />
-        <Row k="RSI(14)" v={fmtNum(ind.rsi, 1)} cls={ind.rsi > 70 ? styles.down : ind.rsi < 30 ? styles.up : styles.amber} />
-        <Row k="ADX" v={fmtNum(ind.adx, 1)} cls={ind.adx >= 20 ? styles.up : styles.down} />
-        <Row k="EMA9 / 21" v={`${fmtNum(ind.ema_9, 1)} / ${fmtNum(ind.ema_21, 1)}`} />
-        <Row k="MACD hist" v={fmtNum(ind.macd_hist, 3)} cls={(ind.macd_hist || 0) >= 0 ? styles.up : styles.down} />
-      </div>
+      <Row k="Bid" v={px(bid)} cls={styles.up} />
+      <Row k="High" v={px(high)} />
+      <Row k="Funding (1h)" v={mkt?.funding != null ? `${fmtNum(mkt.funding * 100, 4)}%` : "—"} cls={styles.purple} />
+      <Row k="Open interest" v={mkt?.open_interest != null ? fmtNum(mkt.open_interest, 0) : "—"} />
+      <Row k="24h volume" v={fmtUsdCompact(mkt?.day_volume_usd)} />
+      <Row k="RSI(14)" v={fmtNum(ind.rsi, 1)} cls={ind.rsi > 70 ? styles.down : ind.rsi < 30 ? styles.up : styles.amber} />
+      <Row k="EMA9 / 21" v={`${fmtNum(ind.ema_9, 1)} / ${fmtNum(ind.ema_21, 1)}`} />
+      <Row k="Ask" v={px(ask)} cls={styles.down} />
+      <Row k="Low" v={px(low)} />
+      <Row k="Open" v={px(open)} />
+      <Row k="Spread" v={lastTick?.spread_bps != null ? `${fmtNum(lastTick.spread_bps, 2)} bps` : "—"} />
+      <Row k="ADX" v={fmtNum(ind.adx, 1)} cls={ind.adx >= 20 ? styles.up : styles.down} />
+      <Row k="MACD hist" v={fmtNum(ind.macd_hist, 3)} cls={(ind.macd_hist || 0) >= 0 ? styles.up : styles.down} />
     </WidgetFrame>
   );
 }

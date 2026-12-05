@@ -61,10 +61,13 @@ class StreamingIndicatorSuite:
         # Price history for higher-order features
         self.close_history: collections.deque[float] = collections.deque(maxlen=50)
         self._tick_count: int = 0
+        self.last_snapshot: IndicatorSnapshot | None = None
+        self.last_price: float = 0.0
 
     def update(self, tick: Tick) -> IndicatorSnapshot:
         """Update all indicators with a new tick and return a full snapshot."""
         self.close_history.append(tick.close)
+        self.last_price = tick.close
         self._tick_count += 1
 
         # ── Trend ──
@@ -97,7 +100,7 @@ class StreamingIndicatorSuite:
         hurst_val = self.hurst.update(tick.close)
 
         # ── Binary Signals ──
-        return IndicatorSnapshot(
+        snapshot = IndicatorSnapshot(
             sma_20=sma_20,
             sma_50=sma_50,
             ema_9=ema_9,
@@ -126,6 +129,8 @@ class StreamingIndicatorSuite:
             signal_rsi_overbought=1 if rsi > 70 else 0,
             signal_price_above_vwap=1 if tick.close > vwap else 0,
         )
+        self.last_snapshot = snapshot
+        return snapshot
 
     @property
     def ready(self) -> bool:

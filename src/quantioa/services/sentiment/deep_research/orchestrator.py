@@ -69,7 +69,19 @@ class DeepResearchOrchestrator:
         live_quant = await self.search_provider.fetch_live_quantitative_metrics(symbol)
         quant_summary = self.search_provider.format_quantitative_summary(live_quant)
         fear_and_greed = await self.search_provider.fetch_fear_and_greed()
-        rss_headlines = await self.search_provider.fetch_rss_headlines([symbol.split("/")[0]])
+        # Free worldwide news, relevance-gated so unrelated world noise never
+        # reaches the LLM and cannot move a trading decision.
+        try:
+            from quantioa.services.sentiment.news_feed import aggregate_news, asset_relevant_news
+
+            news_agg = await aggregate_news([symbol.split("/")[0].lower()])
+            all_news = news_agg.get("articles", [])
+            global_news = asset_relevant_news(all_news, symbol, limit=10)
+            rss_headlines = all_news[:8]
+        except Exception as e:
+            logger.debug("Global news enrichment failed: %s", e)
+            global_news = []
+            rss_headlines = await self.search_provider.fetch_rss_headlines([symbol.split("/")[0]])
 
         recon_queries = self.planner.get_recon_queries(symbol)
         recon_tasks = [self.search_provider.probe(q) for q in recon_queries]
@@ -133,6 +145,7 @@ class DeepResearchOrchestrator:
             fear_and_greed=fear_and_greed,
             rss_headlines=rss_headlines,
             live_quant_summary=quant_summary,
+            global_news=global_news,
         )
         if track_audits:
             ledger_text += "\n\n# TRACK FORENSIC AUDIT FINDINGS:\n" + json.dumps(track_audits, indent=2)

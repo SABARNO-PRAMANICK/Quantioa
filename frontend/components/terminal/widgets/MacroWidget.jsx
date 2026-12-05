@@ -31,8 +31,9 @@ function FactorBar({ label, score }) {
 }
 
 export default function MacroWidget({ onClose }) {
-  const { telemetry, selectedSymbol, sentimentBySymbol, actions } = useTerminal();
+  const { telemetry, selectedSymbol, sentimentBySymbol, news, actions } = useTerminal();
   const sent = normalizeSentiment(readerSentiment(sentimentBySymbol, selectedSymbol));
+  const g = news?.global || {};
   const gate = telemetry?.inactivity_gate || {};
   const cal = telemetry?.execution?.shadow_calibration || {};
   const horizons = sent?.time_horizons || {};
@@ -79,6 +80,40 @@ export default function MacroWidget({ onClose }) {
         <div className={styles.kvRow}>
           <span className={styles.kvKey}>Macro (72h)</span>
           <span className={styles.kvVal}>{fmtNum(horizons.macro_72h?.score, 2)}</span>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 10 }}>
+        <div className={`${styles.note} ${styles.muted}`} style={{ marginBottom: 4 }}>
+          Global / geopolitical (free multi-source)
+        </div>
+        <div className={styles.kvRow}>
+          <span className={styles.kvKey}>Geo score</span>
+          <span className={`${styles.kvVal} ${g.geo_score >= 0 ? styles.up : styles.down}`}>
+            {g.geo_score == null ? "—" : `${fmtNum(g.geo_score, 2)} · ${g.tone_label}`}
+          </span>
+        </div>
+        <div className={styles.kvRow}>
+          <span className={styles.kvKey}>Headline tone avg</span>
+          <span className={`${styles.kvVal} ${g.tone_avg >= 0 ? styles.up : styles.down}`}>{fmtNum(g.tone_avg, 3)}</span>
+        </div>
+        <div className={styles.kvRow}>
+          <span className={styles.kvKey}>News breadth</span>
+          <span className={styles.kvVal}>
+            {g.positive ?? "—"}↑ / {g.negative ?? "—"}↓ · {g.article_count ?? "—"} articles
+          </span>
+        </div>
+        <div className={styles.kvRow}>
+          <span className={styles.kvKey}>Fear &amp; Greed</span>
+          <span className={styles.kvVal}>
+            {g.fear_greed == null ? "—" : `${g.fear_greed} (${g.fear_greed_label})`}
+          </span>
+        </div>
+        <div className={styles.kvRow}>
+          <span className={styles.kvKey}>BTC dominance</span>
+          <span className={`${styles.kvVal} ${styles.purple}`}>
+            {g.btc_dominance == null ? "—" : `${fmtNum(g.btc_dominance, 1)}%`}
+          </span>
         </div>
       </div>
 

@@ -182,6 +182,97 @@
   cursor: not-allowed;
 }
 
+/* ─── Run controls + Super Macros bar ──────────────────────────────────── */
+.controlBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(20, 5, 10, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(173, 0, 33, 0.22);
+}
+
+.runGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.runBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+  white-space: nowrap;
+  transition: filter var(--transition-fast), opacity var(--transition-fast);
+}
+.runBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.runBtn:not(:disabled):hover {
+  filter: brightness(1.15);
+}
+.runStart {
+  background: linear-gradient(180deg, #10b981, #059669);
+}
+.runStop {
+  background: linear-gradient(180deg, #ef4444, #b91c1c);
+}
+
+.runState {
+  font-size: 0.66rem;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.runStateOn {
+  color: #34d399;
+}
+
+.macroRow {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  flex: 1;
+  min-width: 0;
+}
+.macro {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 2px 9px;
+  border-left: 1px solid rgba(173, 0, 33, 0.28);
+  white-space: nowrap;
+}
+.macro:first-child {
+  border-left: none;
+}
+.macroLabel {
+  font-size: 0.54rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.macroValue {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
 /* ─── Workspace: rail + grid ───────────────────────────────────────────── */
 .workspace {
   display: flex;
@@ -394,7 +485,8 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   padding: 3px 0;
   font-size: 0.74rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);
@@ -410,6 +502,8 @@
   color: var(--text-primary);
   text-align: right;
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .metricGrid {
@@ -510,11 +604,6 @@
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
-.quoteGrid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 14px;
-}
 
 /* ─── Chart widget ─────────────────────────────────────────────────────── */
 .chartWrap {
@@ -574,7 +663,6 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: 100%;
 }
 .bookGrid {
   display: grid;
@@ -887,7 +975,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   gap: 8px;
-  height: 100%;
 }
 .heatTile {
   border-radius: 8px;

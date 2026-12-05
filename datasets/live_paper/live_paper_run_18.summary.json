@@ -1,0 +1,50 @@
+{
+  "session_id": "live_paper_1792337512_f4c0f0",
+  "stopped_at": 1792337523.0654726,
+  "performance": {
+    "initial_capital": 100000.0,
+    "cash": 99987.51,
+    "realized_pnl": 0.0,
+    "unrealized_pnl": -29.0,
+    "total_equity": 99958.51,
+    "total_pnl": -41.49,
+    "roi_pct": -0.04,
+    "trades_closed": 0,
+    "wins": 0,
+    "losses": 0,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "avg_win": 0.0,
+    "avg_loss": 0.0,
+    "total_fees_paid": 12.49,
+    "accrued_funding": 0.0,
+    "open_positions": 1
+  },
+  "positions": [
+    {
+      "symbol": "BTC/USDC:USDC",
+      "side": "SHORT",
+      "quantity": 0.61704399,
+      "entry_price": 80978.50410003927,
+      "current_price": 81025.5,
+      "unrealized_pnl": -28.99853762541176
+    }
+  ],
+  "kill_switch": {
+    "triggered": false,
+    "reason": ""
+  },
+  "dataset": {
+    "session_id": "live_paper_1792337512_f4c0f0",
+    "scenario": "live_paper",
+    "run_number": 18,
+    "total_records": 3,
+    "trades_count": 0,
+    "wins": 0,
+    "losses": 0,
+    "total_pnl_usd": 0.0,
+    "parquet_path": "datasets/live_paper/live_paper_run_18.parquet",
+    "jsonl_path": "datasets/live_paper/live_paper_run_18.jsonl",
+    "saved": true
+  }
+}

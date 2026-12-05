@@ -46,7 +46,9 @@ class AIAdvisorySupervisor:
         self._last_successful_sync: float = 0.0
 
     async def start(self) -> None:
-        """Start background supervisor tasks."""
+        """Start background supervisor tasks (idempotent)."""
+        if self._running and self._periodic_task and not self._periodic_task.done():
+            return
         self._running = True
         self._periodic_task = asyncio.create_task(self._periodic_sync_loop())
         self._breakout_task = asyncio.create_task(self._breakout_listener_loop())
@@ -57,16 +59,20 @@ class AIAdvisorySupervisor:
         )
 
     async def stop(self) -> None:
-        """Stop background supervisor tasks."""
+        """Stop background supervisor tasks.
+
+        Bounded so an in-flight LLM call can NEVER stall the caller: tasks are
+        cancelled and awaited with a short timeout, then abandoned if needed.
+        """
         self._running = False
-        if self._periodic_task:
-            self._periodic_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._periodic_task
-        if self._breakout_task:
-            self._breakout_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._breakout_task
+        tasks = [t for t in (self._periodic_task, self._breakout_task) if t is not None]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                await asyncio.wait_for(task, timeout=2.0)
+        self._periodic_task = None
+        self._breakout_task = None
         logger.info("AIAdvisorySupervisor stopped.")
 
     def trigger_breakout_advisory(self, symbol: str) -> None:

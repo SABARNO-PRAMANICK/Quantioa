@@ -107,10 +107,8 @@ export function TerminalProvider({ children }) {
 
     stopSession: async () => {
       try {
-        const res = await api.post("/trading/telemetry/session/stop", {});
-        const path = res?.summary?.parquet_path || "datasets/live_paper/";
-        const recs = res?.summary?.total_records || 0;
-        notify("success", `Session committed — ${recs} records → ${path}`);
+        await api.post("/trading/telemetry/session/stop", {});
+        notify("success", "Live paper trading session ended.");
       } catch (err) {
         notify("error", `Failed to stop session: ${err.message}`);
       }
@@ -171,8 +169,6 @@ export function TerminalProvider({ children }) {
         return null;
       }
     },
-
-    fetchDataset: (filename) => api.get(`/trading/telemetry/datasets/${filename}`),
   }), [loadSentiment, loadNews, loadMarkets, notify]);
 
   const value = useMemo(() => ({

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import asyncio
+import os
 import time
 from typing import Any
 
@@ -13,6 +14,13 @@ from quantioa.services.sentiment.cache import SentimentCache
 from quantioa.services.sentiment.reader import SentimentReader
 
 logger = logging.getLogger(__name__)
+
+# Minimum materiality for NEW entries: the momentum push (MACD histogram, in
+# price units) must exceed this many basis points of price — roughly the
+# round-trip taker cost (~5 bps at 0.025%/side). Below it a signal is micro-noise
+# and must stay HOLD: flipping positions on ±0.00 MACD crosses is pure fee bleed.
+# Env-tunable; set 0 to disable the gate.
+MIN_SIGNAL_EDGE_BPS = float(os.environ.get("MIN_SIGNAL_EDGE_BPS", "2.0"))
 
 
 class AITradingStrategy:
@@ -194,14 +202,16 @@ class AITradingStrategy:
         ema_9 = indicators.get("ema_9", tick.close)
         ema_21 = indicators.get("ema_21", tick.close)
         macd_hist = indicators.get("macd_hist", 0.0)
+        min_edge = abs(tick.close) * MIN_SIGNAL_EDGE_BPS / 10_000.0 if MIN_SIGNAL_EDGE_BPS > 0 else 0.0
+        has_edge = abs(macd_hist) >= min_edge
 
         # Level 3: Deterministic-Only (Gemini unreachable / expired)
         if degradation == DegradationLevel.L3_DETERMINISTIC:
-            if ema_9 > ema_21 and rsi < 65.0 and macd_hist >= 0:
+            if ema_9 > ema_21 and rsi < 65.0 and macd_hist >= 0 and has_edge:
                 signal = "BUY"
                 conf = 0.65
                 reason = "L3 Deterministic: Bullish EMA crossover with positive MACD momentum"
-            elif ema_9 < ema_21 and rsi > 35.0 and macd_hist <= 0:
+            elif ema_9 < ema_21 and rsi > 35.0 and macd_hist <= 0 and has_edge:
                 signal = "SELL"
                 conf = 0.65
                 reason = "L3 Deterministic: Bearish EMA crossover with negative MACD momentum"
@@ -225,7 +235,7 @@ class AITradingStrategy:
         base_ai_reason = advisory.reasoning if (advisory and advisory.reasoning) else ""
 
         if bias == "LONG_ONLY":
-            if rsi < 70.0 and (ema_9 >= ema_21 or macd_hist >= 0):
+            if rsi < 70.0 and (ema_9 >= ema_21 or macd_hist >= 0) and has_edge:
                 signal = "BUY"
                 conf = max(0.65, advisory.confidence)
                 reason = f"{degradation.value}: {base_ai_reason or 'Bullish trend bias'} | Technical confluence: RSI {rsi:.1f}, EMA9 >= EMA21, MACD hist {macd_hist:+.2f}"
@@ -239,7 +249,7 @@ class AITradingStrategy:
                 reason = f"{degradation.value}: Long bias active ({base_ai_reason[:60] if base_ai_reason else 'Macro bullish'}). Awaiting technical momentum entry (RSI: {rsi:.1f})"
 
         elif bias == "SHORT_ONLY":
-            if rsi > 30.0 and (ema_9 <= ema_21 or macd_hist <= 0):
+            if rsi > 30.0 and (ema_9 <= ema_21 or macd_hist <= 0) and has_edge:
                 signal = "SELL"
                 conf = max(0.65, advisory.confidence)
                 reason = f"{degradation.value}: {base_ai_reason or 'Bearish trend bias'} | Technical confluence: RSI {rsi:.1f}, EMA9 <= EMA21, MACD hist {macd_hist:+.2f}"
@@ -254,11 +264,11 @@ class AITradingStrategy:
 
         else:
             # Neutral / Two-Way dynamic regime evaluation
-            if ema_9 > ema_21 and macd_hist > 0.0 and rsi < 62.0:
+            if ema_9 > ema_21 and macd_hist > 0.0 and rsi < 62.0 and has_edge:
                 signal = "BUY"
                 conf = 0.72
                 reason = f"{degradation.value}: Dynamic Bullish Impulse — EMA9 > EMA21 cross with expanding MACD momentum ({macd_hist:+.2f}, RSI {rsi:.1f})"
-            elif ema_9 < ema_21 and macd_hist < 0.0 and rsi > 38.0:
+            elif ema_9 < ema_21 and macd_hist < 0.0 and rsi > 38.0 and has_edge:
                 signal = "SELL"
                 conf = 0.72
                 reason = f"{degradation.value}: Dynamic Bearish Impulse — EMA9 < EMA21 cross with negative MACD momentum ({macd_hist:+.2f}, RSI {rsi:.1f})"

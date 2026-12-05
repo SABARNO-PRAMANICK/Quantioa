@@ -40,6 +40,13 @@ RSS_FEEDS = [
     ("BitcoinMagazine", "https://bitcoinmagazine.com/feed"),
 ]
 
+# Free worldwide/geopolitical + macro queries pulled through Google News RSS.
+GOOGLE_NEWS_TOPICS = [
+    ("World", "geopolitics OR sanctions OR conflict OR war"),
+    ("Macro", "federal reserve OR inflation OR interest rates"),
+    ("Crypto", "bitcoin OR ethereum OR solana OR crypto regulation"),
+]
+
 
 class SearchProvider:
     """Multi-source async retrieval provider for deep research probing."""
@@ -119,6 +126,78 @@ class SearchProvider:
             logger.warning("Error fetching RSS feeds: %s", e)
 
         return items[:15]
+
+    async def fetch_google_news(self, query: str, max_items: int = 12) -> List[Dict[str, str]]:
+        """Free worldwide news via Google News RSS (no API key)."""
+        if not _FEEDPARSER_AVAILABLE:
+            return []
+        url = "https://news.google.com/rss/search"
+        params = {"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"}
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.get(url, params=params)
+                resp.raise_for_status()
+                text = resp.text
+        except Exception as e:
+            logger.debug("Google News fetch failed for '%s': %s", query, e)
+            return []
+
+        import feedparser
+
+        feed = feedparser.parse(text)
+        items: List[Dict[str, str]] = []
+        for entry in feed.entries[:max_items]:
+            summary = getattr(entry, "summary", "")
+            items.append({
+                "title": str(getattr(entry, "title", "")),
+                "snippet": re.sub(r"<[^>]+>", "", summary).strip()[:300],
+                "url": str(getattr(entry, "link", "")),
+                "source": "Google News",
+                "published": str(getattr(entry, "published", "") or ""),
+            })
+        return items
+
+    async def fetch_gdelt_articles(self, query: str, max_records: int = 25) -> List[Dict[str, Any]]:
+        """Free global news via the GDELT 2.0 DOC API (no API key).
+
+        GDELT is occasionally flaky (empty 200s), so we retry once and degrade to
+        an empty list rather than failing the caller.
+        """
+        url = "https://api.gdeltproject.org/api/v2/doc/doc"
+        params = {
+            "query": query,
+            "mode": "artlist",
+            "maxrecords": max_records,
+            "format": "json",
+            "sort": "datedesc",
+        }
+        data = None
+        for _ in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    resp = await client.get(url, params=params)
+                    if resp.status_code != 200 or not resp.text.strip():
+                        continue
+                    data = resp.json()
+                break
+            except Exception as e:
+                logger.debug("GDELT fetch failed for '%s': %s", query, e)
+
+        if not isinstance(data, dict):
+            return []
+
+        out: List[Dict[str, Any]] = []
+        for a in data.get("articles", []):
+            out.append({
+                "title": str(a.get("title", "")),
+                "snippet": "",
+                "url": str(a.get("url", "")),
+                "source": str(a.get("domain", "GDELT")),
+                "published": str(a.get("seendate", "") or ""),
+                "country": str(a.get("sourcecountry", "") or ""),
+                "language": str(a.get("language", "") or ""),
+            })
+        return out
 
     async def fetch_fear_and_greed(self) -> Dict[str, Any]:
         """Fetch Alternative.me Fear and Greed index."""

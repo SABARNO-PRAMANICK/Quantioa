@@ -1,0 +1,92 @@
+[
+  {
+    "session_id": "live_paper_1792337512_f4c0f0",
+    "stopped_at": 1792337523.0654726,
+    "equity": 99958.51,
+    "total_pnl": -41.49,
+    "roi_pct": -0.04,
+    "fees": 12.49,
+    "trades_closed": 0,
+    "wins": 0,
+    "losses": 0,
+    "kill_switch": {
+      "triggered": false,
+      "reason": ""
+    }
+  },
+  {
+    "session_id": "live_paper_1792344925_bccd39",
+    "stopped_at": 1792402260.1007097,
+    "equity": 97824.86,
+    "total_pnl": -2175.14,
+    "roi_pct": -2.18,
+    "fees": 33.44,
+    "trades_closed": 3,
+    "wins": 0,
+    "losses": 3,
+    "kill_switch": {
+      "triggered": false,
+      "reason": ""
+    }
+  },
+  {
+    "session_id": "live_paper_1792404821_ee523a",
+    "stopped_at": 1792404917.2627807,
+    "equity": 99968.89,
+    "total_pnl": -31.11,
+    "roi_pct": -0.03,
+    "fees": -3.0,
+    "trades_closed": 0,
+    "wins": 0,
+    "losses": 0,
+    "kill_switch": {
+      "triggered": false,
+      "reason": ""
+    }
+  },
+  {
+    "session_id": "live_paper_1792411230_9e80c0",
+    "stopped_at": 1792440441.2081764,
+    "equity": 98911.13,
+    "total_pnl": -1088.87,
+    "roi_pct": -1.09,
+    "fees": -4.01,
+    "trades_closed": 1,
+    "wins": 0,
+    "losses": 1,
+    "kill_switch": {
+      "triggered": false,
+      "reason": ""
+    }
+  },
+  {
+    "session_id": "live_paper_1792490676_860098",
+    "stopped_at": 1792490746.4740276,
+    "equity": 99987.43,
+    "total_pnl": -12.57,
+    "roi_pct": -0.01,
+    "fees": 15.0,
+    "trades_closed": 0,
+    "wins": 0,
+    "losses": 0,
+    "kill_switch": {
+      "triggered": false,
+      "reason": ""
+    }
+  },
+  {
+    "session_id": "live_paper_1792491817_df8b6c",
+    "stopped_at": 1792491877.2249336,
+    "equity": 100019.81,
+    "total_pnl": 19.81,
+    "roi_pct": 0.02,
+    "fees": 3.75,
+    "trades_closed": 0,
+    "wins": 0,
+    "losses": 0,
+    "kill_switch": {
+      "triggered": false,
+      "reason": ""
+    }
+  }
+]
