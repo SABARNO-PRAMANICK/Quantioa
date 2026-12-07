@@ -133,7 +133,7 @@ class QuantioaTrajectoryRecord(BaseModel):
             "vpin_toxicity": self.market_snapshot.microstructure.get("vpin_toxicity", 0.0),
             "sentiment_score": self.market_snapshot.macro_sentiment.get("score", self.market_snapshot.macro_sentiment.get("sentiment_score", 0.0)),
             "sentiment_summary": self.market_snapshot.macro_sentiment.get("summary", self.market_snapshot.macro_sentiment.get("sentiment_text", "")),
-            "recent_candles_json": json.dumps(self.market_snapshot.previous_candles_window),
+            "recent_candles_json": json.dumps(self.market_snapshot.previous_candles_window, default=str),
             
             # LLM Interaction
             "agent_role": self.llm_interaction.agent_role,
@@ -146,7 +146,7 @@ class QuantioaTrajectoryRecord(BaseModel):
             "user_prompt": self.llm_interaction.user_prompt,
             "raw_response_text": self.llm_interaction.raw_response_text,
             "extracted_cot_reasoning": self.llm_interaction.extracted_cot_reasoning,
-            "parsed_json": json.dumps(self.llm_interaction.parsed_json),
+            "parsed_json": json.dumps(self.llm_interaction.parsed_json, default=str),
             
             # Risk & Deliberation
             "technical_proposed_signal": self.multi_agent_deliberation.technical_proposed_signal,

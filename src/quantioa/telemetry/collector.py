@@ -46,8 +46,9 @@ class TrajectoryCollector:
         self.candle_window_size = candle_window_size
         self.session_id = f"{scenario_name}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
 
-        # Sliding window of preceding candles: [ {timestamp, open, high, low, close, volume}, ... ]
-        self._candle_buffer: deque[Dict[str, Any]] = deque(maxlen=candle_window_size)
+        # Sliding windows of preceding candles per symbol:
+        #   symbol -> deque[{timestamp, open, high, low, close, volume}, ...]
+        self._candle_buffers: Dict[str, deque] = {}
 
         # All recorded trajectories for this session: trajectory_id -> QuantioaTrajectoryRecord
         self._records: Dict[str, QuantioaTrajectoryRecord] = {}
@@ -62,22 +63,62 @@ class TrajectoryCollector:
         # Latest trajectory recorded
         self._last_trajectory_id: Optional[str] = None
 
-    def add_candle(self, candle: Dict[str, Any]) -> None:
-        """Add a candle to the sliding historical window."""
-        if self._candle_buffer and self._candle_buffer[-1].get("timestamp") == candle.get("timestamp"):
-            self._candle_buffer[-1] = candle
-            return
-        self._candle_buffer.append(candle)
+    def _buffer_for(self, symbol: Optional[str]) -> deque:
+        key = symbol or self.symbol or "__default__"
+        buf = self._candle_buffers.get(key)
+        if buf is None:
+            buf = deque(maxlen=self.candle_window_size)
+            self._candle_buffers[key] = buf
+        return buf
 
-    def get_recent_candles(self) -> List[Dict[str, Any]]:
-        """Return the sliding window of recent candles."""
-        return list(self._candle_buffer)
+    def add_candle(self, candle: Dict[str, Any], symbol: Optional[str] = None) -> None:
+        """Add a candle to the symbol's sliding historical window."""
+        buf = self._buffer_for(symbol)
+        if buf and buf[-1].get("timestamp") == candle.get("timestamp"):
+            buf[-1] = candle
+            return
+        buf.append(candle)
+
+    def get_recent_candles(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Return the sliding window of recent candles for a symbol.
+
+        Falls back to this collector's primary symbol, then to the single / most
+        recently updated buffer when no symbol is given (back-compat).
+        """
+        if symbol is None:
+            if self.symbol in self._candle_buffers:
+                return list(self._candle_buffers[self.symbol])
+            if len(self._candle_buffers) == 1:
+                return list(next(iter(self._candle_buffers.values())))
+            best: Optional[deque] = None
+            for buf in self._candle_buffers.values():
+                if buf and (best is None or buf[-1].get("timestamp", 0) >= best[-1].get("timestamp", 0)):
+                    best = buf
+            return list(best) if best else []
+        return list(self._candle_buffers.get(symbol, ()))
+
+    def register(self, record: QuantioaTrajectoryRecord) -> None:
+        """Register an externally-built trajectory so it becomes outcome-scoreable.
+
+        Used by the live paper-trading path (which builds its own records with live
+        microstructure): adds the record, marks it as the latest trajectory for fill
+        linkage, and starts forward-horizon / MFE-MAE tracking via on_tick().
+        """
+        self._records[record.trajectory_id] = record
+        self._last_trajectory_id = record.trajectory_id
+        side = "SHORT" if record.multi_agent_deliberation.final_pm_decision in ("SELL", "SHORT") else "LONG"
+        self._pending_horizons[record.trajectory_id] = {
+            "signal_price": float(record.market_snapshot.current_price or 0.0),
+            "signal_timestamp": record.timestamp_ns / 1_000_000_000,
+            "side": side,
+        }
 
     def on_tick(self, event: Any, current_timestamp: float) -> None:
         """Tick-by-tick update for forward return horizons and MFE/MAE excursions."""
         current_price = getattr(event, "close", getattr(event, "price", 0.0))
         if current_price <= 0:
             return
+        event_symbol = getattr(event, "symbol", None)
 
         # 1. Update sliding candle window if tick has OHLCV
         candle_repr = {
@@ -88,13 +129,17 @@ class TrajectoryCollector:
             "close": current_price,
             "volume": getattr(event, "volume", 0.0),
         }
-        self.add_candle(candle_repr)
+        self.add_candle(candle_repr, symbol=event_symbol)
 
-        # 2. Update forward returns and excursions for all pending trajectories
+        # 2. Update forward returns and excursions for all pending trajectories.
+        #    CRITICAL: only score a trajectory against ticks of ITS OWN symbol —
+        #    cross-symbol contamination produces nonsense returns.
         resolved_horizons = []
         for traj_id, info in self._pending_horizons.items():
             record = self._records.get(traj_id)
             if not record:
+                continue
+            if event_symbol is not None and record.symbol != event_symbol:
                 continue
 
             sig_price = info["signal_price"]
@@ -271,12 +316,16 @@ class TrajectoryCollector:
         pnl_pct: float,
         exit_reason: str,
         exit_time: float,
+        symbol: Optional[str] = None,
     ) -> None:
         """Reconcile trade completion, recording exact realized P&L and financial status."""
         traj_id = self._trade_to_trajectory.get(trade_id)
         if not traj_id or traj_id not in self._records:
             # Fallback: search backwards for the latest open executed trade
+            # (optionally restricted to one symbol so multi-symbol live books settle correctly).
             for tid, rec in reversed(list(self._records.items())):
+                if symbol is not None and rec.symbol != symbol:
+                    continue
                 if rec.trade_execution.order_placed and rec.ex_post_outcomes.status == "OPEN":
                     traj_id = tid
                     self._trade_to_trajectory[trade_id] = tid

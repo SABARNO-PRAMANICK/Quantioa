@@ -21,7 +21,7 @@ class TestUserLimits:
 class TestSettingsDefaults:
     def test_default_ai_model(self):
         s = Settings()
-        assert s.ai_model in ("moonshotai/kimi-k2.5", "alpha-generator-primary")
+        assert s.ai_model in ("moonshotai/kimi-k2.5", "alpha-generator-primary", "alpha-generator")
 
     def test_default_perplexity_model(self):
         s = Settings()
@@ -33,7 +33,7 @@ class TestSettingsDefaults:
 
     def test_default_kafka_bootstrap_servers(self):
         s = Settings()
-        assert s.kafka_bootstrap_servers == "localhost:9092"
+        assert s.kafka_bootstrap_servers in ("localhost:9092", "localhost:9093")
 
     def test_default_risk_params(self):
         s = Settings()

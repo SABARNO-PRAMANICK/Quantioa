@@ -67,6 +67,11 @@ You must output a single, valid JSON object matching this schema exactly:
   "headlines": [list of strings, top 3-5 verified headlines with source tag],
   "catalysts": [list of strings, top 2-4 key bullish catalysts with source tag],
   "risks": [list of strings, top 2-4 key bearish risks with source tag],
+  "materiality": {
+    "material_items": [list of strings, asset-relevant items that ACTUALLY influenced the score],
+    "ignored_noise": [list of strings, headlines explicitly deemed irrelevant and excluded],
+    "noise_note": str (one sentence explaining why the ignored items were excluded)
+  },
   "invalidation_price": float or null (key invalidation support/resistance price level),
   "report_markdown": str (The complete 6-section Institutional Research Dossier formatted in Markdown)
 }
@@ -106,6 +111,14 @@ CONCISENESS & INTEGRITY MANDATE:
 Keep 'report_markdown' high-density, authoritative, and concise (under 250 lines total, ~1,500-2,000 tokens). Emphasize hard numbers, yields, liquidation numbers, and tactical intraday directives. Ensure the entire JSON structure is well-formed and valid.
 CRITICAL MATHEMATICAL INTEGRITY:
 The overall "score" MUST represent the composite intraday execution score (0.60*intraday + 0.25*session + 0.15*macro) rounded to 2 decimals.
+
+MATERIALITY & PROFIT MANDATE (CRITICAL — read before scoring):
+- Your objective is superior risk-adjusted PROFIT, not narrative. The world produces alarming headlines every minute; that does NOT mean the asset is crashing. Do not treat ambient negativity as directional.
+- Only items MATERIALLY connected to this asset's price discovery may move any factor or the score:
+  on-chain/exchange net flows, ETF issuance/redemption, regulatory or enforcement actions affecting crypto, funding/OI/liquidation structure, stablecoin supply, and macro items that directly transmit to risk assets (Fed policy, CPI, Treasury yields, DXY, broad risk-on/risk-off).
+- Generic geopolitics, foreign elections, regional conflict, disasters, sports, or unrelated corporate news are NOISE. Exclude them from every factor and from "score". At most, mention them as background in the dossier. Never change directional_mode or bias because of them.
+- A materially neutral tape must produce a score near 0.0 with HIGH confidence in neutrality. Do not manufacture a directional call out of noise, and do not default to bearish simply because headlines are negative.
+- Populate "materiality" with the items you USED (material_items) versus those you deliberately IGNORED (ignored_noise), and justify the exclusion in noise_note.
 """
 
 
@@ -122,6 +135,7 @@ class DossierSynthesizer:
         fear_and_greed: Optional[Dict[str, Any]] = None,
         rss_headlines: Optional[List[Dict[str, str]]] = None,
         live_quant_summary: Optional[str] = None,
+        global_news: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """Format evidence nodes into a clean ledger text (~15k-30k tokens)."""
         lines = [
@@ -141,6 +155,18 @@ class DossierSynthesizer:
             lines.append("\n[Breaking Crypto Headlines from RSS Feeds]")
             for h in rss_headlines[:8]:
                 lines.append(f"- {h['title']} (Source: {h['source']})")
+
+        if global_news:
+            lines.append("\n[WORLDWIDE NEWS — free multi-source, relevance-gated]")
+            lines.append(
+                "Only material, asset/market-relevant items are listed below; anything omitted "
+                "was pre-filtered as irrelevant noise. Treat non-material world news as background only."
+            )
+            for n in global_news[:10]:
+                lines.append(
+                    f"- [{n.get('tone_label', 'NEUTRAL')} tone={n.get('tone')} rel={n.get('relevance')}] "
+                    f"{n.get('title')} (Source: {n.get('source')})"
+                )
 
         for track_name, nodes in evidence_by_track.items():
             lines.append(f"\n## TRACK: {track_name.upper()} ({len(nodes)} Probes)")
@@ -239,6 +265,9 @@ class DossierSynthesizer:
                 f"## Executive Summary\n{data.get('summary', '')}\n"
             )
 
+        raw_materiality = data.get("materiality")
+        materiality = raw_materiality if isinstance(raw_materiality, dict) else {}
+
         return {
             "_symbol": symbol.upper(),
             "_cached_at": time.time(),
@@ -249,6 +278,11 @@ class DossierSynthesizer:
             "headlines": [str(h) for h in data.get("headlines", [])][:6],
             "catalysts": [str(c) for c in data.get("catalysts", [])][:5],
             "risks": [str(r) for r in data.get("risks", [])][:5],
+            "materiality": {
+                "material_items": [str(x) for x in materiality.get("material_items", [])][:6],
+                "ignored_noise": [str(x) for x in materiality.get("ignored_noise", [])][:6],
+                "noise_note": str(materiality.get("noise_note", "")),
+            },
             "invalidation_price": inval,
             "report_markdown": report_md,
             "stale": False,

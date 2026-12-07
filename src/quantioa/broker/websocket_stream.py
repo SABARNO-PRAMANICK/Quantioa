@@ -60,6 +60,13 @@ class WebSocketStreamer:
 
         self._heartbeat_interval = heartbeat_interval
         self._silence_timeout = silence_timeout
+        # Set by the silence watchdog so start() restarts the streams instead of
+        # treating the cancellation as a shutdown request (the bug that killed the
+        # feed permanently after a single transient DNS hiccup).
+        self._restart_requested = False
+        # Strong references for fire-and-forget callback tasks. asyncio only keeps
+        # weak references; unreferenced pending tasks can be GC'd silently.
+        self._cb_tasks: set[asyncio.Task] = set()
 
         # Sequence gap detection
         self._last_seq: dict[str, int] = {}
@@ -80,6 +87,12 @@ class WebSocketStreamer:
     def register_trade_callback(self, callback: Callable[[PublicTrade], Awaitable[None]]) -> None:
         """Register a handler to receive live PublicTrades."""
         self._trade_callbacks.append(callback)
+
+    def _spawn(self, coro) -> None:
+        """Run a callback task with a strong reference (prevents silent GC cancellation)."""
+        task = asyncio.create_task(coro)
+        self._cb_tasks.add(task)
+        task.add_done_callback(self._cb_tasks.discard)
 
     async def start(self) -> None:
         """Start streaming tickers, order books, and public trades."""
@@ -102,6 +115,12 @@ class WebSocketStreamer:
                 ]
                 await asyncio.gather(*self._tasks)
             except asyncio.CancelledError:
+                if self._restart_requested:
+                    # Silence watchdog asked for a supervised restart — reconnect.
+                    self._restart_requested = False
+                    logger.warning("WebSocket streams restarting after a silence event...")
+                    await asyncio.sleep(1.0)
+                    continue
                 break
             except Exception as e:
                 logger.error("WebSocket supervisor encounter error: %s. Reconnecting in 2s...", e)
@@ -144,7 +163,7 @@ class WebSocketStreamer:
                     if event:
                         self._tick_count += 1
                         for cb in self._tick_callbacks:
-                            asyncio.create_task(cb(event))
+                            self._spawn(cb(event))
 
             except asyncio.CancelledError:
                 break
@@ -239,7 +258,7 @@ class WebSocketStreamer:
 
         self._book_update_count += 1
         for cb in self._book_callbacks:
-            asyncio.create_task(cb(snapshot))
+            self._spawn(cb(snapshot))
 
     async def _heal_order_book_snapshot(self, symbol: str) -> None:
         """Reload order book snapshot via REST to eliminate stale depth state."""
@@ -258,7 +277,7 @@ class WebSocketStreamer:
                 timestamp=time.time(),
             )
             for cb in self._book_callbacks:
-                asyncio.create_task(cb(snapshot))
+                self._spawn(cb(snapshot))
             logger.info("Order book REST snapshot successfully reloaded for %s", symbol)
         except Exception as e:
             logger.error("Failed to reload REST order book for %s: %s", symbol, e)
@@ -285,7 +304,7 @@ class WebSocketStreamer:
                             trade_id=str(trade.get("id", "")),
                         )
                         for cb in self._trade_callbacks:
-                            asyncio.create_task(cb(pt))
+                            self._spawn(cb(pt))
 
             except asyncio.CancelledError:
                 break
@@ -309,7 +328,9 @@ class WebSocketStreamer:
                         silence_duration,
                         self._silence_timeout,
                     )
-                    # Cancel subtasks to trigger restart in outer loop
+                    # Request a supervised restart (NOT a shutdown): start() must
+                    # recreate the stream tasks instead of exiting.
+                    self._restart_requested = True
                     await self._cancel_subtasks()
                     break
 

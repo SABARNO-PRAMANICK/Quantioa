@@ -280,6 +280,43 @@ class AIDecisionLog(Base):
         return f"<AIDecisionLog {self.decision_type} {self.symbol} signal={self.signal}>"
 
 
+# ── Sentiment History (evaluable time series) ────────────────────────────────
+
+
+class SentimentHistory(Base):
+    """Time-series record of AI sentiment + free news tone per symbol.
+
+    Persisted (TimescaleDB hypertable when available, else plain Postgres) so
+    sentiment can be evaluated against subsequent returns later —
+    information coefficient, hit-rate and calibration.
+    """
+
+    __tablename__ = "sentiment_history"
+    __table_args__ = (
+        Index("ix_sentiment_symbol_time", "symbol", "time"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    tone_avg: Mapped[float] = mapped_column(Float, default=0.0)
+    geo_score: Mapped[float] = mapped_column(Float, default=0.0)
+
+    # deep_research | dossier | cache_sync
+    source: Mapped[str] = mapped_column(String(32), default="unknown")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    factors: Mapped[dict | None] = mapped_column(JSONB)
+    payload: Mapped[dict | None] = mapped_column(JSONB)
+
+    def __repr__(self) -> str:
+        return f"<SentimentHistory {self.symbol} score={self.score:.2f} src={self.source}>"
+
+
 # ── Audit Trail ──────────────────────────────────────────────────────────────
 
 

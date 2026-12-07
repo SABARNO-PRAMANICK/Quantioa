@@ -18,7 +18,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update, delete, func
+from sqlalchemy import select, update, delete, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quantioa.db.models import (
@@ -26,6 +26,7 @@ from quantioa.db.models import (
     AuditTrail,
     WalletConnection,
     PerformanceSnapshot,
+    SentimentHistory,
     Trade,
     User,
 )
@@ -386,4 +387,52 @@ class PerformanceSnapshotRepo:
             )
             .order_by(PerformanceSnapshot.snapshot_date)
         )
+        return list(result.scalars().all())
+
+
+# ── Sentiment History Repository ─────────────────────────────────────────────
+
+
+class SentimentHistoryRepo:
+    """Append-only time series of AI sentiment + free news tone (evaluable history)."""
+
+    @staticmethod
+    async def record(
+        db: AsyncSession,
+        symbol: str,
+        score: float,
+        confidence: float,
+        tone_avg: float = 0.0,
+        geo_score: float = 0.0,
+        source: str = "unknown",
+        summary: str = "",
+        factors: dict | None = None,
+        payload: dict | None = None,
+    ) -> SentimentHistory:
+        row = SentimentHistory(
+            symbol=symbol,
+            score=score,
+            confidence=confidence,
+            tone_avg=tone_avg,
+            geo_score=geo_score,
+            source=source,
+            summary=summary[:2000],
+            factors=factors,
+            payload=payload,
+        )
+        db.add(row)
+        await db.flush()
+        return row
+
+    @staticmethod
+    async def recent(
+        db: AsyncSession,
+        symbol: str | None = None,
+        limit: int = 200,
+    ) -> list[SentimentHistory]:
+        stmt = select(SentimentHistory)
+        if symbol:
+            stmt = stmt.where(SentimentHistory.symbol == symbol)
+        stmt = stmt.order_by(desc(SentimentHistory.time)).limit(max(1, min(limit, 1000)))
+        result = await db.execute(stmt)
         return list(result.scalars().all())

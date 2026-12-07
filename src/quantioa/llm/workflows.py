@@ -199,6 +199,7 @@ async def node_technical_agent(state: TradingDecisionState) -> TradingDecisionSt
         dynamic_constraints = f"""
 [EXECUTION ENVELOPE CONSTRAINTS]
 The portfolio trades with an intraday edge capturing fast momentum while respecting macro boundaries.
+Cost-Awareness Rule: round-trip taker cost is ~5 bps of price. Never request a directional flip on micro-noise (EMA9/EMA21 separation or |MACD histogram| below the cost hurdle) — output HOLD instead.
 Micro Hysteresis Regime State: {market_regime}
 Execution Constraint Mode: {directional_mode}
 Composite Sentiment Score: {sentiment_score:.2f} (Intraday Tape 1h-4h: {intraday_score:+.2f}, Macro 72h: {macro_score:+.2f})
@@ -276,11 +277,17 @@ async def node_sentiment_agent(state: TradingDecisionState) -> TradingDecisionSt
     symbol = state.get("symbol", "BTC/USDC:USDC")
 
     try:
+        import os
+
         from quantioa.config import settings
         from quantioa.services.sentiment.cache import SentimentCache
         from quantioa.services.sentiment.reader import SentimentReader
 
-        cache = SentimentCache(redis_url=settings.redis_url)  # use correct redis URL
+        # Sentiment lives in the shared dedicated Redis namespace (DB 0); the
+        # host service's own REDIS_URL may point at a different DB entirely.
+        cache = SentimentCache(
+            redis_url=os.environ.get("SENTIMENT_REDIS_URL") or settings.redis_url
+        )
         await cache.connect()
         reader = SentimentReader(cache)
         sentiment = await reader.get_sentiment(symbol)

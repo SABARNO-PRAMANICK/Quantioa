@@ -113,6 +113,8 @@ class PaperTradingAdapter(BrokerAdapter):
         self._accrued_funding = 0.0
         self._total_fees_paid = 0.0
         self._funding_ledger: list[dict[str, Any]] = []
+        # Realized P&L of each fully-closed position (drives win-rate scorecard)
+        self._closed_trades: list[float] = []
 
         # Parameters
         self.kappa = kappa
@@ -551,6 +553,7 @@ class PaperTradingAdapter(BrokerAdapter):
                     pnl = pos.unrealized_pnl(price)
                     self._realized_pnl += pnl
                     self._cash += pnl
+                    self._closed_trades.append(pnl)
                     remaining_qty = qty - pos.quantity
                     del self._positions[symbol]
 
@@ -676,12 +679,34 @@ class PaperTradingAdapter(BrokerAdapter):
                 id=f"PP-{idx}",
                 symbol=pos.symbol,
                 side=side_enum,
-                quantity=int(pos.quantity),
+                quantity=round(pos.quantity, 8),
                 entry_price=pos.entry_price,
                 current_price=current_price,
                 funding_accrued=pos.funding_accrued,
             ))
         return result
+
+    @property
+    def initial_capital(self) -> float:
+        return self._initial_capital
+
+    def reset(self) -> None:
+        """Reset the paper account to a clean slate.
+
+        Wipes positions, orders, realized/unrealized P&L and the scorecard so a new
+        session starts fresh — while preserving live market state (prices, L2 books,
+        funding, oracle) so the continuous data ingestion is never disturbed.
+        """
+        self._cash = self._initial_capital
+        self._positions.clear()
+        self._orders.clear()
+        self._resting_orders.clear()
+        self._realized_pnl = 0.0
+        self._accrued_funding = 0.0
+        self._total_fees_paid = 0.0
+        self._funding_ledger.clear()
+        self._closed_trades.clear()
+        self.shadow_tracker = ImplementationShortfallTracker()
 
     async def get_balance(self) -> dict[str, Any]:
         unrealized = sum(
@@ -696,6 +721,53 @@ class PaperTradingAdapter(BrokerAdapter):
             "total_fees_paid": round(self._total_fees_paid, 2),
             "total_equity": round(self._cash + unrealized, 2),
             "initial_capital": self._initial_capital,
+        }
+
+    def scorecard(self) -> dict[str, Any]:
+        """Realized-performance scorecard derived from closed trades + live equity.
+
+        Drives the dashboard's Super Macros (capital, profit, win rate, profit factor).
+        """
+        unrealized = sum(
+            p.unrealized_pnl(self._prices.get(p.symbol, p.entry_price))
+            for p in self._positions.values()
+        )
+        total_equity = self._cash + unrealized
+        wins = [p for p in self._closed_trades if p > 0]
+        losses = [p for p in self._closed_trades if p < 0]
+        gross_gain = sum(wins)
+        gross_loss = abs(sum(losses))
+        closed = len(self._closed_trades)
+
+        if gross_loss > 0:
+            profit_factor: float | None = round(gross_gain / gross_loss, 2)
+        elif wins:
+            profit_factor = None  # no losses recorded yet (undefined / infinite)
+        else:
+            profit_factor = 0.0
+
+        return {
+            "initial_capital": self._initial_capital,
+            "cash": round(self._cash, 2),
+            "realized_pnl": round(self._realized_pnl, 2),
+            "unrealized_pnl": round(unrealized, 2),
+            "total_equity": round(total_equity, 2),
+            "total_pnl": round(total_equity - self._initial_capital, 2),
+            "roi_pct": (
+                round((total_equity - self._initial_capital) / self._initial_capital * 100, 2)
+                if self._initial_capital
+                else 0.0
+            ),
+            "trades_closed": closed,
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate": round(len(wins) / closed * 100, 1) if closed else 0.0,
+            "profit_factor": profit_factor,
+            "avg_win": round(gross_gain / len(wins), 2) if wins else 0.0,
+            "avg_loss": round(gross_loss / len(losses), 2) if losses else 0.0,
+            "total_fees_paid": round(self._total_fees_paid, 2),
+            "accrued_funding": round(self._accrued_funding, 2),
+            "open_positions": len(self._positions),
         }
 
     async def modify_order(

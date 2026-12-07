@@ -1,4 +1,3 @@
-# ─────────────────────────────────────────────────────────────────────────────
 # Quantioa Docker Compose — Full Microservices Stack
 # ─────────────────────────────────────────────────────────────────────────────
 #
@@ -175,6 +174,11 @@ services:
       SERVICE_MODULE: quantioa.services.auth.main
       REDIS_URL: redis://redis:6379/1
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
+    volumes:
+      # Surface the repo's Alembic environment so the auth service's
+      # startup auto-migration (command.upgrade(head)) can actually run.
+      - ./alembic:/app/alembic:ro
+      - ./alembic.ini:/app/alembic.ini:ro
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -196,6 +200,10 @@ services:
       dockerfile: docker/service.Dockerfile
     container_name: quantioa-trading
     restart: unless-stopped
+    # Host datasets/ is owned by uid 1000; grant the in-container quantioa
+    # user (999) supplementary group 1000 so dataset commits can write.
+    group_add:
+      - "1000"
     ports:
       - "8002:8000"
     env_file: .env
@@ -203,13 +211,32 @@ services:
       SERVICE_NAME: trading-engine
       SERVICE_MODULE: quantioa.services.trading.main
       REDIS_URL: redis://redis:6379/2
+      SENTIMENT_REDIS_URL: redis://redis:6379/0
+      # Strategy mode: "trend_8h" = validated slow-trend core (maker-first);
+      # "ai_decoupled" = legacy 1m AI decision path (retained, edge-gated).
+      # Walk-forward validated 2026-10-17 (research/alpha_findings.md §3+WF).
+      STRATEGY_MODE: ${STRATEGY_MODE:-trend_8h}
+      MAKER_TIMEOUT_SECONDS: "90"
+      TREND_VOL_TARGET: "0.35"
+      TREND_MAX_SYMBOL_EXPOSURE_PCT: "0.50"
+      TREND_STOP_LOSS_PCT: "0.05"
+      TREND_ADX_MIN: "15"
+      TREND_LONG_FILTER: "true"
+      # Automatic kill switch: flatten + freeze on breach (drawdown from peak / session loss)
+      KILL_SWITCH_MAX_DRAWDOWN_PCT: "0.05"
+      KILL_SWITCH_MAX_SESSION_LOSS_PCT: "0.03"
+      FEED_STALENESS_SECONDS: "90"
+      # Hyperliquid fee schedule per side (real venue rates)
+      MAKER_FEE_RATE: "0.00015"
+      TAKER_FEE_RATE: "0.00045"
+      REBALANCE_DEADBAND_PCT: "0.05"
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       LLM_ROUTER_URL: http://llm-router:8000
       LLM_ROUTER_INTERNAL_TOKEN: ${LLM_ROUTER_INTERNAL_TOKEN}
       AI_MODEL: ${AI_MODEL}
       PERPLEXITY_MODEL: ${PERPLEXITY_MODEL}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -335,8 +362,8 @@ services:
       SERVICE_MODULE: quantioa.services.broker.main
       REDIS_URL: redis://redis:6379/7
       POSTGRES_URL: postgresql://quantioa:${POSTGRES_PASSWORD}@postgres:5432/quantioa
-      UPSTOX_API_KEY: ${UPSTOX_API_KEY}
-      UPSTOX_API_SECRET: ${UPSTOX_API_SECRET}
+      UPSTOX_API_KEY: ${UPSTOX_API_KEY:-}
+      UPSTOX_API_SECRET: ${UPSTOX_API_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -351,6 +378,8 @@ services:
       dockerfile: docker/service.Dockerfile
     container_name: quantioa-backtest
     restart: unless-stopped
+    group_add:
+      - "1000"
     ports:
       - "8008:8000"
     env_file: .env
@@ -390,6 +419,8 @@ services:
       dockerfile: docker/sentiment.Dockerfile
     container_name: quantioa-sentiment
     restart: unless-stopped
+    group_add:
+      - "1000"
     env_file: .env
     environment:
       SERVICE_NAME: sentiment-service
@@ -403,7 +434,7 @@ services:
       SENTIMENT_MODE: "auto"
       SENTIMENT_MAX_CALLS: "12"
       SENTIMENT_DAILY_BUDGET: "2.0"
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     volumes:
       - ./src:/app/src:ro
       - ./datasets:/app/datasets:rw

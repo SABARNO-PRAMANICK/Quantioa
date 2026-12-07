@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Search, User, CheckCircle } from "lucide-react";
+import { Bell, Search, User, CheckCircle, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import styles from "../../dashboard/layout.module.css";
 import { useAuth } from "../../context/AuthContext";
 import { BrokerStatusBadge } from "./BrokerStatusBadge";
@@ -32,7 +32,7 @@ function getInitials(fullName) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export function TopBar() {
+export function TopBar({ collapsed = false, onToggleSidebar }) {
   const { user } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -55,13 +55,25 @@ export function TopBar() {
 
   return (
     <header className={styles.topbar}>
-      <div className={styles.searchContainer}>
-        <Search size={16} className={styles.searchIcon} />
-        <input 
-          type="text" 
-          placeholder="Search symbols, strategies, or docs..." 
-          className={styles.searchInput}
-        />
+      <div className={styles.topbarLeft}>
+        <button
+          type="button"
+          className={styles.sidebarToggle}
+          onClick={onToggleSidebar}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+        </button>
+
+        <div className={styles.searchContainer}>
+          <Search size={16} className={styles.searchIcon} />
+          <input
+            type="text"
+            placeholder="Search symbols, strategies, or docs..."
+            className={styles.searchInput}
+          />
+        </div>
       </div>
 
       <div className={styles.actions}>

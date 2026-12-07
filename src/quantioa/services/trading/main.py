@@ -11,7 +11,7 @@ import time
 
 import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel
 import uvicorn
 from aiokafka import AIOKafkaConsumer
@@ -19,7 +19,7 @@ import httpx
 
 from quantioa.api.security import get_current_user
 from quantioa.db.engine import get_db
-from quantioa.db.crud import AuditTrailRepo
+from quantioa.db.crud import AuditTrailRepo, SentimentHistoryRepo
 
 import orjson
 from fastapi.responses import StreamingResponse
@@ -28,8 +28,9 @@ from quantioa.engine.advisory import AdvisoryCache, AdvisoryState, DegradationLe
 from quantioa.engine.advisory_supervisor import AIAdvisorySupervisor
 from quantioa.engine.swarm_orchestrator import SwarmOrchestrator
 from quantioa.engine.strategy import AITradingStrategy
+from quantioa.engine import trend_core
 from quantioa.indicators.suite import StreamingIndicatorSuite
-from quantioa.models.enums import TradeSide, OrderType
+from quantioa.models.enums import TradeSide, OrderType, OrderStatus
 from quantioa.models.types import Tick, Position, Order, TradeProposal
 from quantioa.services.sentiment.cache import SentimentCache
 from quantioa.broker.crypto_adapter import CryptoAdapter
@@ -40,7 +41,7 @@ from quantioa.risk.inactivity_gate import InactivityGate, GateStatus
 from quantioa.engine.shadow_tracker import CalibrationReport
 from quantioa.qs_api.snn_filter import AdaptiveZScoreTrigger
 from quantioa.risk.rate_governor import GeminiRateGovernor, RateGovernorDecision
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from quantioa.telemetry.collector import TrajectoryCollector
 from quantioa.telemetry.schema import (
@@ -57,7 +58,10 @@ logger = logging.getLogger(__name__)
 strategies: dict[str, AITradingStrategy] = {}
 indicator_suites: dict[str, StreamingIndicatorSuite] = {}
 kafka_consumer: AIOKafkaConsumer | None = None
-sentiment_cache: SentimentCache = SentimentCache()
+# Sentiment lives in the shared Redis DB 0 namespace (written by the sentiment
+# service); the trading engine's own REDIS_URL points at DB 2, so the sentiment
+# reader needs the dedicated URL or it silently reads the wrong database.
+sentiment_cache: SentimentCache = SentimentCache(redis_url=os.environ.get("SENTIMENT_REDIS_URL"))
 portfolio_manager: PortfolioManager = PortfolioManager()
 advisory_cache: AdvisoryCache = AdvisoryCache()
 advisory_supervisor: AIAdvisorySupervisor | None = None
@@ -69,12 +73,31 @@ vault_engine: TwoTierVaultEngine = TwoTierVaultEngine(
     floor_ratio=float(os.environ.get("VAULT_FLOOR_RATIO", "0.85")),
     sweep_fraction=float(os.environ.get("VAULT_SWEEP_FRACTION", "0.40")),
 )
-inactivity_gate: InactivityGate = InactivityGate()
+
+
+def _new_inactivity_gate() -> InactivityGate:
+    """Inactivity gate with an env-tunable, live-paper-friendly hysteresis.
+
+    The upstream default is a 6-hour lockout, which makes a short live session
+    look completely dead. Default to 10 minutes (configurable via env).
+    """
+    return InactivityGate(
+        adx_threshold=float(os.environ.get("INACTIVITY_GATE_ADX_THRESHOLD", "20.0")),
+        hysteresis_seconds=float(os.environ.get("INACTIVITY_GATE_HYSTERESIS_SECONDS", "600")),
+    )
+
+
+inactivity_gate: InactivityGate = _new_inactivity_gate()
 
 # Phase 3 & 5 Realistic Paper Trading Adapter & Shadow IS Tracker
+# Fees mirror Hyperliquid's real schedule (0.015% maker / 0.045% taker per side);
+# the previous defaults (-0.2bp "rebate" maker / 2.5bp taker) understated live
+# costs massively — critical for any short-horizon strategy.
 paper_adapter: PaperTradingAdapter = PaperTradingAdapter(
     initial_capital=float(os.environ.get("INITIAL_CAPITAL", "100000.0")),
     realistic_matching=True,
+    maker_fee_rate=float(os.environ.get("MAKER_FEE_RATE", "0.00015")),
+    taker_fee_rate=float(os.environ.get("TAKER_FEE_RATE", "0.00045")),
 )
 
 # Simulated state for position tracking
@@ -89,6 +112,77 @@ swarm_ws_task: asyncio.Task | None = None
 recent_incoming_ticks: deque = deque(maxlen=30)
 recent_ai_deliberations: deque = deque(maxlen=50)
 order_book_bbo: dict[str, dict[str, Any]] = {}
+
+# Rolling per-symbol tick history powering the terminal candle charts
+symbol_tick_history: dict[str, deque] = {}
+SYMBOL_TICK_HISTORY_MAXLEN = 1200
+
+# Rolling 1-minute OHLCV bar-so-far per symbol. Venue ticks are pure price
+# snapshots (open/high/low/volume arrive as 0), so bar-based indicators
+# (ADX / ATR / Keltner / VWAP / OBV) are fed a synthesized intraminute bar
+# built from live prices plus real volume from public trade prints.
+_minute_bars: dict[str, dict] = {}
+_minute_volume: dict[str, tuple[int, float]] = {}
+
+# Tracked perpetual symbols (dashboard universe)
+TRACKED_SYMBOLS = ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
+
+# Short-lived in-process cache for the aggregated news feed widget
+_news_cache: dict[str, object] = {"ts": 0.0, "payload": None}
+NEWS_CACHE_TTL_SECONDS = 90.0
+
+# Evaluable sentiment history persistence (TimescaleDB/Postgres)
+_sentiment_history_seen: dict[str, float] = {}
+_sentiment_history_task: asyncio.Task | None = None
+SENTIMENT_HISTORY_INTERVAL_SECONDS = 300.0
+
+
+async def _sentiment_history_loop() -> None:
+    """Persist a sentiment_history row whenever NEW sentiment lands in the cache.
+
+    Captures the 6-hourly sentiment-service refresh and manual deep research
+    without hammering the DB — it only writes when a symbol's cached_at advances.
+    """
+    from quantioa.db.engine import get_session_factory
+
+    factory = get_session_factory()
+    while True:
+        try:
+            global_news = _news_cache.get("market") or {}
+            for sym in TRACKED_SYMBOLS:
+                data = await sentiment_cache.get(sym)
+                if not data:
+                    continue
+                cached_at = float(data.get("_cached_at") or 0.0)
+                if cached_at <= _sentiment_history_seen.get(sym, 0.0):
+                    continue
+                _sentiment_history_seen[sym] = cached_at
+                try:
+                    async with factory() as db:
+                        await SentimentHistoryRepo.record(
+                            db,
+                            symbol=sym,
+                            score=float(data.get("score", 0.0)),
+                            confidence=float(data.get("confidence", 0.0)),
+                            tone_avg=float(global_news.get("tone_avg", 0.0) or 0.0),
+                            geo_score=float(global_news.get("geo_score", 0.0) or 0.0),
+                            source="cache_sync",
+                            summary=str(data.get("summary", "")),
+                            factors=data.get("factors"),
+                            payload={
+                                "materiality": data.get("materiality", {}),
+                                "global_news": global_news,
+                            },
+                        )
+                        await db.commit()
+                    logger.info("Sentiment history recorded for %s", sym)
+                except Exception as e:
+                    logger.warning("Sentiment history write failed for %s: %s", sym, e)
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning("Sentiment history loop error: %s", e)
+        await asyncio.sleep(SENTIMENT_HISTORY_INTERVAL_SECONDS)
 
 # Active Live Paper Trading Session & Dataset Collector
 active_live_collector: TrajectoryCollector | None = None
@@ -127,7 +221,8 @@ async def lifespan(app: FastAPI):
     """Startup and Shutdown logic."""
     global kafka_consumer, swarm_ws_client, swarm_orchestrator
     global swarm_orchestrator_task, swarm_ws_task
-    global advisory_supervisor, _trading_redis_client
+    global advisory_supervisor, _trading_redis_client, _sentiment_history_task
+    global _feed_watchdog_task
     
     # 1. Connect to Sentiment Cache & Advisory Cache
     await sentiment_cache.connect()
@@ -137,6 +232,15 @@ async def lifespan(app: FastAPI):
         advisory_cache._redis = _trading_redis_client
     except Exception as e:
         logger.warning("Could not connect AdvisoryCache to Redis: %s", e)
+
+    # Cold start: discard any AI advisory/deliberation state left over from a previous
+    # run so the dashboard never shows cached output from an earlier session.
+    # Market data, streaming indicators and the news/sentiment caches are untouched.
+    recent_ai_deliberations.clear()
+    try:
+        await advisory_cache.clear(TRACKED_SYMBOLS)
+    except Exception as e:
+        logger.warning("Could not clear advisory cache on startup: %s", e)
 
     # 2. Start Asynchronous AI Advisory Supervisor (Phase 0 Decoupled Loop)
     tracked_symbols = ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
@@ -163,13 +267,23 @@ async def lifespan(app: FastAPI):
                 "atr": snap.atr,
                 "adx": snap.adx,
                 "atr_rank": snap.atr_rank,
-                "price": snap.price,
+                "price": suite.last_price,
                 "market_regime": "BULLISH" if snap.ema_9 > snap.ema_21 else "BEARISH" if snap.ema_9 < snap.ema_21 else "NEUTRAL",
             }
         return {}
 
     advisory_supervisor.set_indicator_getter(get_live_indicators)
-    await advisory_supervisor.start()
+    # The AI advisory supervisor is started only while a live paper session is
+    # active (see start_session / stop_session) so the engine truly idles when stopped.
+
+    # Persist an evaluable sentiment time series (writes only when new sentiment lands).
+    _sentiment_history_task = asyncio.create_task(_sentiment_history_loop())
+
+    # Market-data feed watchdog: freeze entries if ticks stop arriving.
+    _feed_watchdog_task = asyncio.create_task(_feed_watchdog_loop())
+
+    # Build the cumulative track record from prior session summaries (first run only).
+    _seed_track_record()
 
     # 3. Initialize Strategies for all tracked symbols in Decoupled Mode (<1ms hot path)
     for sym in tracked_symbols:
@@ -182,20 +296,33 @@ async def lifespan(app: FastAPI):
         )
         await strategies[sym].initialize()
     
-    # 4. Start Kafka Consumer with high-speed orjson binary deserialization
-    loop = asyncio.get_event_loop()
-    try:
-        kafka_consumer = AIOKafkaConsumer(
-            "market_data",
-            bootstrap_servers=settings.kafka_bootstrap_servers,
-            loop=loop,
-            value_deserializer=orjson.loads,
-        )
-        await kafka_consumer.start()
+    # 4. Start Kafka Consumer with high-speed orjson binary deserialization.
+    # Kafka may still be booting when the engine comes up (host reboot / stack
+    # restart) — a transient refusal must never leave the hot path headless, so
+    # retry with backoff instead of degrading permanently to standalone mode.
+    for attempt in range(1, 121):
+        try:
+            kafka_consumer = AIOKafkaConsumer(
+                "market_data",
+                bootstrap_servers=settings.kafka_bootstrap_servers,
+                value_deserializer=orjson.loads,
+            )
+            await kafka_consumer.start()
+            break
+        except Exception as e:
+            kafka_consumer = None
+            if attempt in (1, 5, 20, 60):
+                logger.warning("Kafka consumer connect attempt %d failed (%s); retrying", attempt, e)
+            if attempt >= 120:
+                logger.error(
+                    "Kafka consumer could not start after 120 attempts (%s); running in standalone/test mode", e
+                )
+            else:
+                await asyncio.sleep(5.0)
+
+    if kafka_consumer is not None:
         logger.info("Trading Engine started. Listening for ticks in decoupled hot-path mode...")
         asyncio.create_task(process_ticks())
-    except Exception as e:
-        logger.warning("Kafka consumer could not start (%s); running in standalone/test mode", e)
 
     # 5. Optional Phase-8 swarm startup (guarded to avoid accidental boot).
     swarm_enabled = os.environ.get("SWARM_ENABLED", "false").lower() in {
@@ -244,12 +371,23 @@ async def lifespan(app: FastAPI):
 
     if kafka_consumer:
         await kafka_consumer.stop()
+    if _sentiment_history_task and not _sentiment_history_task.done():
+        _sentiment_history_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _sentiment_history_task
+    if _feed_watchdog_task and not _feed_watchdog_task.done():
+        _feed_watchdog_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _feed_watchdog_task
     logger.info("Trading Engine stopped.")
 
 
 app = FastAPI(title="Quantioa Trading Engine", version="0.1.0", lifespan=lifespan)
 
-async def _execute_trade(symbol: str, side: str, capital_allocation: float, current_price: float):
+async def _execute_trade(
+    symbol: str, side: str, capital_allocation: float, current_price: float,
+    trajectory_id: str | None = None,
+):
     # Determine quantity based on live market price
     if current_price <= 0:
         logger.error("Invalid current price for %s: %s", symbol, current_price)
@@ -274,6 +412,7 @@ async def _execute_trade(symbol: str, side: str, capital_allocation: float, curr
         )
         if active_live_collector:
             live_session_info["trades_count"] += 1
+        if active_live_collector and trajectory_id is not None:
             try:
                 active_live_collector.record_order_execution(
                     trade_id=getattr(resp, "order_id", str(uuid.uuid4())),
@@ -282,6 +421,7 @@ async def _execute_trade(symbol: str, side: str, capital_allocation: float, curr
                     position_size_usd=capital_allocation,
                     quantity=qty,
                     kelly_fraction=vault_engine.state.active_kelly,
+                    trajectory_id=trajectory_id,
                 )
             except Exception as ce:
                 logger.debug("Failed recording trade in collector: %s", ce)
@@ -312,13 +452,492 @@ async def _execute_trade(symbol: str, side: str, capital_allocation: float, curr
     return resp
 
 
+def _bar_so_far(symbol: str, ts: float, price: float) -> dict:
+    """Rolling 1-minute OHLC-so-far for a symbol (live market state — sessions never reset it)."""
+    bucket = int(ts) // 60
+    bar = _minute_bars.get(symbol)
+    if bar is None or bar["bucket"] != bucket:
+        bar = {"bucket": bucket, "open": price, "high": price, "low": price}
+        _minute_bars[symbol] = bar
+    else:
+        bar["high"] = max(bar["high"], price)
+        bar["low"] = min(bar["low"], price)
+    return bar
+
+
+def _accumulate_trade_volume(symbol: str, ts: float, quantity: float) -> None:
+    """Fold real venue trade prints into the rolling 1-minute volume."""
+    if not quantity or quantity <= 0:
+        return
+    bucket = int(ts) // 60
+    current = _minute_volume.get(symbol)
+    if current and current[0] == bucket:
+        _minute_volume[symbol] = (bucket, current[1] + float(quantity))
+    else:
+        _minute_volume[symbol] = (bucket, float(quantity))
+
+
+# ── Position management: signed book, hard caps, churn guards, risk exits ─────
+# The paper adapter nets same-side orders into size, so position changes MUST be
+# sent as the DELTA between current and target signed notional. Sending absolute
+# "close" orders (the old SELL branch) silently ADDS to shorts and stacked
+# exposure to ~2.2x leverage with no stops — the live_paper_run_15 loss.
+POSITION_STOP_LOSS_PCT = float(os.environ.get("POSITION_STOP_LOSS_PCT", "0.0075"))
+POSITION_TAKE_PROFIT_PCT = float(os.environ.get("POSITION_TAKE_PROFIT_PCT", "0.02"))
+MIN_ORDER_INTERVAL_SECONDS = float(os.environ.get("MIN_ORDER_INTERVAL_SECONDS", "300"))
+MIN_ORDER_NOTIONAL_USD = float(os.environ.get("MIN_ORDER_NOTIONAL_USD", "250"))
+# Rebalance dead-band: don't chase small target drift (e.g., a $300 top-up on a
+# $50k position just donates fees). Only rebalance when the delta exceeds this
+# fraction of the target. Full exits are always executed exactly.
+REBALANCE_DEADBAND_PCT = float(os.environ.get("REBALANCE_DEADBAND_PCT", "0.05"))
+MAX_SYMBOL_EXPOSURE_PCT = float(os.environ.get("MAX_SYMBOL_EXPOSURE_PCT", "0.15"))
+
+_last_order_ts: dict[str, float] = {}
+
+# ── Strategy mode + maker execution + trend core ─────────────────────────────
+# STRATEGY_MODE: "trend_8h" runs the validated slow-trend ensemble (Experiment 2)
+# with maker-first execution; "ai_decoupled" runs the legacy 1m AI decision path.
+STRATEGY_MODE = os.environ.get("STRATEGY_MODE", "ai_decoupled").strip().lower()
+# Half-size default: Sharpe is size-invariant, so scaling down halves whipsaw
+# pain / drawdown without touching the edge — the product-friendly posture.
+TREND_MAX_SYMBOL_EXPOSURE_PCT = float(os.environ.get("TREND_MAX_SYMBOL_EXPOSURE_PCT", "0.25"))
+MAKER_TIMEOUT_SECONDS = float(os.environ.get("MAKER_TIMEOUT_SECONDS", "90"))
+TREND_STOP_LOSS_PCT = float(os.environ.get("TREND_STOP_LOSS_PCT", "0.05"))
+
+# ── Automatic kill switch: hard de-risking when drawdown limits breach ───────
+KILL_SWITCH_MAX_DRAWDOWN_PCT = float(os.environ.get("KILL_SWITCH_MAX_DRAWDOWN_PCT", "0.05"))
+KILL_SWITCH_MAX_SESSION_LOSS_PCT = float(os.environ.get("KILL_SWITCH_MAX_SESSION_LOSS_PCT", "0.03"))
+_kill_switch_triggered: bool = False
+_kill_switch_reason: str = ""
+_last_finished_collector: "TrajectoryCollector | None" = None
+
+# ── Feed freshness guard: a silent market-data feed must never go unnoticed ──
+FEED_STALENESS_SECONDS = float(os.environ.get("FEED_STALENESS_SECONDS", "90"))
+_last_tick_wall_ts: float = 0.0
+_feed_stale_freeze: bool = False
+_feed_watchdog_task: asyncio.Task | None = None
+
+_trend_last_boundary: int = -1
+_pending_maker: dict[str, dict] = {}
+_trend_last_plans: dict[str, dict] = {}
+
+# ── Cumulative track record across sessions (manual START/END runs) ──────────
+_TRACK_RECORD_PATH = Path("datasets/live_paper/track_record.json")
+
+
+def _append_track_record(account: dict) -> None:
+    """Append one finished session to the cumulative track-record file."""
+    try:
+        entries = []
+        if _TRACK_RECORD_PATH.exists():
+            entries = json.loads(_TRACK_RECORD_PATH.read_text())
+            if not isinstance(entries, list):
+                entries = []
+        p = account.get("performance") or {}
+        entries.append({
+            "session_id": account.get("session_id"),
+            "stopped_at": account.get("stopped_at"),
+            "equity": p.get("total_equity"),
+            "total_pnl": p.get("total_pnl"),
+            "roi_pct": p.get("roi_pct"),
+            "fees": p.get("total_fees_paid"),
+            "trades_closed": p.get("trades_closed"),
+            "wins": p.get("wins"),
+            "losses": p.get("losses"),
+            "kill_switch": account.get("kill_switch"),
+        })
+        _TRACK_RECORD_PATH.write_text(json.dumps(entries, indent=2))
+    except Exception as exc:
+        logger.warning("Track record append failed: %s", exc)
+
+
+def _seed_track_record() -> None:
+    """Seed the track record from existing per-session summary files on first run."""
+    if _TRACK_RECORD_PATH.exists():
+        return
+    entries = []
+    for path in sorted(Path("datasets/live_paper").glob("*_run_*.summary.json")):
+        try:
+            data = json.loads(path.read_text())
+            p = data.get("performance") or {}
+            entries.append({
+                "session_id": data.get("session_id"),
+                "stopped_at": data.get("stopped_at"),
+                "equity": p.get("total_equity"),
+                "total_pnl": p.get("total_pnl"),
+                "roi_pct": p.get("roi_pct"),
+                "fees": p.get("total_fees_paid"),
+                "trades_closed": p.get("trades_closed"),
+                "wins": p.get("wins"),
+                "losses": p.get("losses"),
+                "kill_switch": data.get("kill_switch"),
+            })
+        except Exception:
+            continue
+    if entries:
+        try:
+            entries.sort(key=lambda e: e.get("stopped_at") or 0.0)
+            _TRACK_RECORD_PATH.write_text(json.dumps(entries, indent=2))
+            logger.info("Seeded track record with %d historical session summaries", len(entries))
+        except Exception as exc:
+            logger.warning("Track record seed failed: %s", exc)
+
+
+def _signed_notional(symbol: str, price: float) -> float:
+    """Current paper position as signed notional (+long / -short), 0.0 when flat."""
+    pos = paper_adapter._positions.get(symbol)
+    if pos is None or price <= 0:
+        return 0.0
+    sign = 1.0 if pos.side in ("LONG", "BUY") else -1.0
+    return sign * pos.quantity * price
+
+
+async def _try_maker_order(
+    symbol: str, side: str, notional: float, price: float,
+    trajectory_id: str | None = None,
+) -> dict | None:
+    """Place a passive limit at the touch (maker rebate) when depth allows.
+
+    Returns a pending-attempt marker, or None when the book is too thin / missing
+    so the caller crosses instead.
+    """
+    bbo = order_book_bbo.get(symbol) or {}
+    if side == "BUY":
+        px, levels = bbo.get("best_bid"), bbo.get("bids") or []
+    else:
+        px, levels = bbo.get("best_ask"), bbo.get("asks") or []
+    if not px or not levels:
+        return None
+    # Size from the MARK price used to compute the delta (not the touch price):
+    # sizing off the touch makes closes batch slightly over/under the position and
+    # leaves dust positions (observed: ETH dust long after a maker close).
+    qty = notional / float(price)
+    top_size = float(levels[0][1]) if levels and levels[0] else 0.0
+    if top_size < qty * 1.5:
+        return None
+    order = Order(
+        symbol=symbol,
+        side=TradeSide.LONG if side == "BUY" else TradeSide.SHORT,
+        quantity=qty,
+        price=float(px),
+        order_type=OrderType.LIMIT,
+    )
+    resp = await paper_adapter.place_order(order)
+    if resp is not None and getattr(resp, "status", None) == OrderStatus.NEW:
+        _pending_maker[symbol] = {
+            "order_id": resp.order_id,
+            "side": side,
+            "notional": notional,
+            "deadline": time.time() + MAKER_TIMEOUT_SECONDS,
+            "trajectory_id": trajectory_id,
+        }
+        return {"pending": True, "order_id": resp.order_id}
+    return None
+
+
+async def _resolve_pending_maker(symbol: str, price: float) -> None:
+    """Complete maker attempts: link fills to their signal record; cancel + cross on timeout."""
+    state = _pending_maker.get(symbol)
+    if not state:
+        return
+    order_id = state["order_id"]
+    if order_id not in paper_adapter._resting_orders:
+        _pending_maker.pop(symbol, None)  # filled by the queue simulator (or cancelled)
+        filled = next(
+            (o for o in paper_adapter._orders if o.order_id == order_id and o.status == "FILLED"),
+            None,
+        )
+        if filled is not None and active_live_collector and state.get("trajectory_id"):
+            try:
+                active_live_collector.record_order_execution(
+                    trade_id=order_id,
+                    side=state["side"],
+                    entry_price=float(filled.price),
+                    position_size_usd=float(filled.quantity) * float(filled.price),
+                    quantity=float(filled.quantity),
+                    trajectory_id=state.get("trajectory_id"),
+                )
+            except Exception as exc:
+                logger.debug("Maker fill linkage failed: %s", exc)
+        return
+    if time.time() >= state["deadline"]:
+        await paper_adapter.cancel_order(order_id)
+        _pending_maker.pop(symbol, None)
+        logger.info("MAKER timeout for %s (%s) — crossing with taker order", symbol, order_id)
+        await _execute_trade(symbol, state["side"], state["notional"], price,
+                             trajectory_id=state.get("trajectory_id"))
+
+
+async def _feed_watchdog_loop() -> None:
+    """Freeze entries + shout loudly if the market-data feed goes silent.
+
+    Ticks drive marks, stops and rebalances; a dead feed makes the engine blind.
+    Entries are frozen (L4) while stale and re-armed automatically on recovery.
+    """
+    global _feed_stale_freeze
+    while True:
+        try:
+            await asyncio.sleep(15.0)
+            last = _last_tick_wall_ts
+            age = (time.time() - last) if last else 1e9
+            if last and age > FEED_STALENESS_SECONDS:
+                if not _feed_stale_freeze:
+                    _feed_stale_freeze = True
+                    advisory_cache.set_emergency_defense(True)
+                    logger.critical(
+                        "🛑 MARKET DATA FEED STALE (%.0fs without ticks) — entries frozen. "
+                        "Check the data-service WebSocket feed.", age,
+                    )
+            elif _feed_stale_freeze and age < 30.0:
+                _feed_stale_freeze = False
+                advisory_cache.set_emergency_defense(False)
+                logger.warning(
+                    "Market data feed recovered (%.0fs since last tick) — entries re-armed.", age,
+                )
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Feed watchdog error: %s", exc)
+
+
+async def _kill_switch_flatten(reason: str) -> None:
+    """Cancel working orders and flatten every paper position (all symbols)."""
+    for sym in TRACKED_SYMBOLS:
+        px = paper_adapter._prices.get(sym) or 0.0
+        pending = _pending_maker.pop(sym, None)
+        if pending:
+            try:
+                await paper_adapter.cancel_order(pending["order_id"])
+            except Exception:
+                pass
+        if px <= 0:
+            continue
+        if paper_adapter._positions.get(sym) is not None:
+            try:
+                await _reconcile_position(sym, 0.0, px, force=True)
+            except Exception as exc:
+                logger.error("Kill-switch flatten failed for %s: %s", sym, exc)
+        current_positions.pop(sym, None)
+
+
+async def _kill_switch_check(equity: float) -> None:
+    """Halt new entries + flatten when drawdown / session-loss limits breach."""
+    global _kill_switch_triggered, _kill_switch_reason
+    if _kill_switch_triggered or equity <= 0:
+        return
+    peak = vault_engine.state.peak_equity or equity
+    drawdown = (peak - equity) / peak if peak > 0 else 0.0
+    base = paper_adapter.initial_capital or equity
+    session_loss = max(0.0, (base - equity) / base) if base > 0 else 0.0
+    reason = None
+    if KILL_SWITCH_MAX_DRAWDOWN_PCT > 0 and drawdown >= KILL_SWITCH_MAX_DRAWDOWN_PCT:
+        reason = f"equity drawdown {drawdown*100:.2f}% >= limit {KILL_SWITCH_MAX_DRAWDOWN_PCT*100:.2f}%"
+    elif KILL_SWITCH_MAX_SESSION_LOSS_PCT > 0 and session_loss >= KILL_SWITCH_MAX_SESSION_LOSS_PCT:
+        reason = f"session loss {session_loss*100:.2f}% >= limit {KILL_SWITCH_MAX_SESSION_LOSS_PCT*100:.2f}%"
+    if reason is None:
+        return
+    _kill_switch_triggered = True
+    _kill_switch_reason = reason
+    logger.critical("🛑 KILL SWITCH TRIGGERED: %s — flattening all positions and freezing entries", reason)
+    advisory_cache.set_emergency_defense(True)
+    await _kill_switch_flatten(reason)
+
+
+def _compute_signal_eval(collector) -> dict:
+    """Edge statistics for live signals vs their recorded forward returns."""
+    records = list(collector._records.values()) if collector else []
+
+    def _fwd(r, key: str):
+        v = (r.ex_post_outcomes.forward_returns or {}).get(key)
+        if v is None:
+            return None
+        sign = -1.0 if r.multi_agent_deliberation.final_pm_decision in ("SELL", "SHORT") else 1.0
+        return sign * float(v)
+
+    scoreable = [
+        r for r in records
+        if any(_fwd(r, k) is not None for k in ("t_1m_pct", "t_5m_pct", "t_15m_pct", "t_1h_pct"))
+    ]
+
+    def _stats(rows) -> dict:
+        out: dict = {"n": len(rows)}
+        for h in ("t_1m_pct", "t_5m_pct", "t_15m_pct", "t_1h_pct"):
+            vals = [v for v in (_fwd(r, h) for r in rows) if v is not None]
+            if vals:
+                out[f"mean_{h}"] = round(sum(vals) / len(vals), 4)
+                out[f"hit_{h}"] = round(100.0 * sum(1 for v in vals if v > 0) / len(vals), 1)
+        mfes = [r.ex_post_outcomes.max_favorable_excursion_pct for r in rows]
+        maes = [r.ex_post_outcomes.max_adverse_excursion_pct for r in rows]
+        if mfes:
+            out["mean_mfe_pct"] = round(sum(mfes) / len(mfes), 4)
+            out["mean_mae_pct"] = round(sum(maes) / len(maes), 4)
+        return out
+
+    groups: dict[str, list] = {}
+    for r in scoreable:
+        key = f"{r.multi_agent_deliberation.final_pm_decision}|{r.llm_interaction.route_id}"
+        groups.setdefault(key, []).append(r)
+
+    calib = []
+    for lo, hi in ((0.0, 0.6), (0.6, 0.7), (0.7, 0.8), (0.8, 1.01)):
+        rows = [r for r in scoreable
+                if lo < float(r.multi_agent_deliberation.technical_confidence or 0.0) <= hi]
+        if rows:
+            calib.append({"bucket": f"{lo:.2f}-{hi:.2f}", **_stats(rows)})
+
+    return {
+        "session_id": getattr(collector, "session_id", None),
+        "coverage": {"records": len(records), "scoreable": len(scoreable)},
+        "by_signal": {k: _stats(v) for k, v in sorted(groups.items())},
+        "by_confidence": calib,
+    }
+
+
+async def _run_trend_rebalance(equity: float) -> None:
+    """Recompute 8h trend targets for all tracked symbols and reconcile (maker-first)."""
+    for sym in TRACKED_SYMBOLS:
+        try:
+            candles = await _fetch_hyperliquid_candles(sym, "1h", 1000)
+        except Exception as exc:
+            logger.warning("Trend data unavailable for %s: %s", sym, exc)
+            continue
+        px = paper_adapter._prices.get(sym) or ((candles[-1]["close"]) if candles else 0.0)
+        if not candles or px <= 0:
+            logger.warning(
+                "Trend rebalance skipped for %s: no candle data (candles=%d, px=%s)",
+                sym, len(candles or []), px,
+            )
+            continue
+        daily: list[dict] = []
+        try:
+            daily = await _fetch_hyperliquid_candles(sym, "1d", 250)
+        except Exception as exc:
+            logger.warning("Daily candles unavailable for %s (long-trend filter skipped): %s", sym, exc)
+        plan = trend_core.compute_target(sym, candles, equity, px, TREND_MAX_SYMBOL_EXPOSURE_PCT,
+                                         candles_1d=daily)
+
+        # Scoreable signal record (forward returns, MFE/MAE, fill linkage, settlement)
+        signal_side = "BUY" if plan["target"] > 0 else ("SELL" if plan["target"] < 0 else None)
+        traj_id = None
+        if signal_side and active_live_collector and live_session_info["is_active"]:
+            try:
+                traj = QuantioaTrajectoryRecord(
+                    session_id=active_live_collector.session_id,
+                    scenario_name="live_paper",
+                    symbol=sym,
+                    timeframe="8h",
+                    timestamp_ns=int(time.time() * 1_000_000_000),
+                    timestamp_iso=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    market_snapshot=MarketSnapshot(
+                        current_price=px,
+                        indicators={"ensemble_signal": plan["signal"],
+                                    "vol_scale": plan["vol_scale"],
+                                    "realized_vol": plan["realized_vol"],
+                                    "target_notional": plan["target"]},
+                        microstructure={"mode": "trend_8h", "bars_8h": plan["bars"]},
+                        macro_sentiment={"sentiment_score": 0.0},
+                    ),
+                    llm_interaction=LLMInteraction(
+                        agent_role="trend_core",
+                        deployed_model="trend_8h_ensemble",
+                        route_id="TREND_8H",
+                        raw_response_text=f"ensemble={plan['signal']:+.2f} vol={plan['realized_vol']:.2%}",
+                    ),
+                    multi_agent_deliberation=MultiAgentDeliberation(
+                        technical_proposed_signal=signal_side,
+                        technical_confidence=round(abs(plan["signal"]), 2),
+                        risk_multiplier=1.0,
+                        final_pm_decision=signal_side,
+                    ),
+                    trade_execution=TradeExecution(side=signal_side, entry_price=px),
+                )
+                active_live_collector.register(traj)
+                traj_id = traj.trajectory_id
+            except Exception as exc:
+                logger.debug("Trend trajectory record failed: %s", exc)
+
+        had_pos = paper_adapter._positions.get(sym)
+        result = await _reconcile_position(sym, plan["target"], px, prefer_maker=True,
+                                           trajectory_id=traj_id)
+        if (plan["target"] == 0.0 and had_pos is not None
+                and active_live_collector and live_session_info["is_active"]):
+            pnl_usd = had_pos.unrealized_pnl(px)
+            active_live_collector.settle_trade(
+                trade_id=f"TREND-CLOSE-{sym}-{int(time.time())}",
+                exit_price=px,
+                pnl_usd=pnl_usd,
+                pnl_pct=(pnl_usd / max(had_pos.entry_price * had_pos.quantity, 1e-9)) * 100.0,
+                exit_reason="TREND_FLAT",
+                exit_time=time.time(),
+                symbol=sym,
+            )
+        logger.info(
+            "TREND-8h %s: signal=%+.2f vol=%.1f%% scale=%.2f bars=%d target=$%+.0f -> %s",
+            sym, plan["signal"], plan["realized_vol"] * 100, plan["vol_scale"], plan["bars"],
+            plan["target"],
+            "pending-maker" if (result or {}).get("pending") else ((result or {}).get("side") or "no-change"),
+        )
+        _trend_last_plans[sym] = {
+            "at": time.time(),
+            "signal": round(plan["signal"], 3),
+            "adx": plan.get("adx"),
+            "long_trend": plan.get("long_trend"),
+            "realized_vol": round(plan["realized_vol"], 4),
+            "target": round(plan["target"], 2),
+            "result": "pending-maker" if (result or {}).get("pending") else ((result or {}).get("side") or "no-change"),
+        }
+
+
+async def _reconcile_position(
+    symbol: str, target_notional: float, price: float, *, force: bool = False,
+    trajectory_id: str | None = None, prefer_maker: bool = False,
+) -> dict | None:
+    """Move the paper position toward ``target_notional`` with ONE delta order.
+
+    Returns a summary dict when an order was placed/sent, else None (already on
+    target, within the minimum delta, or throttled). Exits (target 0) and risk
+    exits (``force=True``) bypass the churn cooldown — reducing risk is never
+    delayed. ``prefer_maker`` tries the passive queue first (rebate) and falls
+    back to crossing when the book is thin.
+    """
+    stale = _pending_maker.pop(symbol, None)
+    if stale is not None:
+        try:
+            await paper_adapter.cancel_order(stale["order_id"])
+        except Exception:
+            pass
+    current = _signed_notional(symbol, price)
+    delta = target_notional - current
+    if target_notional != 0.0:
+        min_delta = max(MIN_ORDER_NOTIONAL_USD, abs(target_notional) * REBALANCE_DEADBAND_PCT)
+    else:
+        min_delta = MIN_ORDER_NOTIONAL_USD
+    if abs(delta) < min_delta:
+        return None
+    if not force and target_notional != 0.0:
+        now = time.time()
+        if (now - _last_order_ts.get(symbol, 0.0)) < MIN_ORDER_INTERVAL_SECONDS:
+            return None
+    side = "BUY" if delta > 0 else "SELL"
+    _last_order_ts[symbol] = time.time()
+    if prefer_maker and not force:
+        maker = await _try_maker_order(symbol, side, abs(delta), price, trajectory_id=trajectory_id)
+        if maker is not None:
+            return {"side": side, "notional": abs(delta), "target": target_notional,
+                    "resp": None, "pending": True}
+    resp = await _execute_trade(symbol, side, abs(delta), price, trajectory_id=trajectory_id)
+    return {"side": side, "notional": abs(delta), "target": target_notional, "resp": resp}
+
+
 async def process_ticks():
     """Consume market events from Kafka and feed them to strategies, vault, and adapter."""
+    global _trend_last_boundary, _last_tick_wall_ts
     if not kafka_consumer:
         return
 
     try:
         async for msg in kafka_consumer:
+            _last_tick_wall_ts = time.time()
             data = msg.value or {}
             event_type = data.get("event_type", "tick")
             symbol = data.get("symbol")
@@ -343,6 +962,7 @@ async def process_ticks():
             # Route Public Trade events to PaperTradingAdapter
             if event_type == "trade" or ("price" in data and "side" in data and "quantity" in data and event_type != "tick"):
                 paper_adapter.on_public_trade(data)
+                _accumulate_trade_volume(symbol, data.get("timestamp") or time.time(), data.get("quantity", 0.0))
                 continue
 
             # --- Latency Tracking ---
@@ -355,15 +975,35 @@ async def process_ticks():
             else:
                 logger.debug("Tick Latency for %s: %.2f ms", symbol, latency_ms)
 
-            # Build full Tick
+            # Build full Tick. Venue ticks are price snapshots: open/high/low/volume
+            # arrive as 0. Use venue OHLCV when present; otherwise synthesize from the
+            # rolling 1-minute bar-so-far so bar-based indicators (ADX/ATR/Keltner/
+            # VWAP/OBV) see real ranges and real volume instead of decaying to zero
+            # (the root cause of the permanently-locked inactivity gate).
+            tick_ts = float(data.get("timestamp") or 0.0) or time.time()
+            venue_high = float(data.get("high") or 0.0)
+            venue_low = float(data.get("low") or 0.0)
+            if venue_high > 0.0 and venue_low > 0.0:
+                bar_open = float(data.get("open") or 0.0)
+                bar_high = venue_high
+                bar_low = venue_low
+                bar_volume = float(data.get("volume") or 0.0)
+            else:
+                bar = _bar_so_far(symbol, tick_ts, float(data.get("close") or 0.0))
+                bar_open = bar["open"]
+                bar_high = bar["high"]
+                bar_low = bar["low"]
+                vol_entry = _minute_volume.get(symbol)
+                bar_volume = vol_entry[1] if vol_entry and vol_entry[0] == bar["bucket"] else 0.0
+
             tick = Tick(
                 timestamp=data.get("timestamp", 0),
                 symbol=symbol,
-                open=data.get("open", 0.0),
-                high=data.get("high", 0.0),
-                low=data.get("low", 0.0),
+                open=bar_open,
+                high=bar_high,
+                low=bar_low,
                 close=data.get("close", 0.0),
-                volume=data.get("volume", 0.0),
+                volume=bar_volume,
                 bid=data.get("bid"),
                 ask=data.get("ask"),
                 mark_price=data.get("mark_price", data.get("close", 0.0)),
@@ -391,6 +1031,9 @@ async def process_ticks():
                 "timestamp": tick.timestamp or time.time(),
                 "symbol": symbol,
                 "price": tick.close,
+                "open": tick.open,
+                "high": tick.high,
+                "low": tick.low,
                 "bid": round(effective_bid, 2),
                 "ask": round(effective_ask, 2),
                 "spread_bps": spread_bps,
@@ -398,12 +1041,27 @@ async def process_ticks():
                 "volume": tick.volume,
                 "latency_ms": round(latency_ms, 2),
             })
+
+            # Maintain a deeper per-symbol buffer for candle aggregation
+            hist = symbol_tick_history.get(symbol)
+            if hist is None:
+                hist = deque(maxlen=SYMBOL_TICK_HISTORY_MAXLEN)
+                symbol_tick_history[symbol] = hist
+            hist.append({
+                "timestamp": tick.timestamp or time.time(),
+                "price": tick.close,
+                "volume": tick.volume,
+            })
+
             if active_live_collector:
                 active_live_collector.on_tick(tick, tick.timestamp or time.time())
                 live_session_info["events_count"] += 1
 
             if symbol in strategies:
                 strategy = strategies[symbol]
+
+                # Complete any in-flight maker attempt for this symbol
+                await _resolve_pending_maker(symbol, tick.close)
 
                 # Compute real streaming indicators from tick
                 if symbol not in indicator_suites:
@@ -450,10 +1108,71 @@ async def process_ticks():
                         id=f"POS-{symbol}",
                         symbol=symbol,
                         side=side_enum,
-                        quantity=int(adapter_pos.quantity),
+                        quantity=round(adapter_pos.quantity, 8),
                         entry_price=adapter_pos.entry_price,
                         current_price=tick.close,
                     )
+
+                # ── Hard risk exits: stop-loss / take-profit on EVERY tick ──
+                if adapter_pos and tick.close > 0 and adapter_pos.entry_price > 0:
+                    sign = 1.0 if adapter_pos.side in ("LONG", "BUY") else -1.0
+                    move_pct = sign * (tick.close - adapter_pos.entry_price) / adapter_pos.entry_price
+                    # Trend mode rides multi-day moves: wide catastrophe stop, no TP cap
+                    # (the validated backtest exits on trailing stops / signal flips only).
+                    stop_pct = TREND_STOP_LOSS_PCT if STRATEGY_MODE == "trend_8h" else POSITION_STOP_LOSS_PCT
+                    tp_pct = 0.0 if STRATEGY_MODE == "trend_8h" else POSITION_TAKE_PROFIT_PCT
+                    risk_exit = None
+                    if stop_pct > 0 and move_pct <= -stop_pct:
+                        risk_exit = "STOP_LOSS"
+                    elif tp_pct > 0 and move_pct >= tp_pct:
+                        risk_exit = "TAKE_PROFIT"
+                    if risk_exit:
+                        exit_resp = None
+                        try:
+                            exit_resp = await _reconcile_position(symbol, 0.0, tick.close, force=True)
+                        except Exception as exc:
+                            logger.warning("Risk exit order failed for %s: %s", symbol, exc)
+                        current_positions.pop(symbol, None)
+                        vault_engine.process_trade_close(TradeOutcome(
+                            trade_id=str(uuid.uuid4()),
+                            realized_pnl=adapter_pos.unrealized_pnl(tick.close),
+                            execution_fee=getattr((exit_resp or {}).get("resp"), "fee", 0.0),
+                            timestamp=time.time(),
+                        ))
+                        logger.info(
+                            "🛑 %s EXIT %s at $%.2f (move %+.3f%%, PnL $%.2f)",
+                            risk_exit, symbol, tick.close, move_pct * 100,
+                            adapter_pos.unrealized_pnl(tick.close),
+                        )
+                        if active_live_collector and live_session_info["is_active"]:
+                            active_live_collector.settle_trade(
+                                trade_id=f"EXIT-{symbol}-{int(time.time())}",
+                                exit_price=tick.close,
+                                pnl_usd=adapter_pos.unrealized_pnl(tick.close),
+                                pnl_pct=(adapter_pos.unrealized_pnl(tick.close)
+                                         / max(adapter_pos.entry_price * adapter_pos.quantity, 1e-9)) * 100.0,
+                                exit_reason=risk_exit,
+                                exit_time=time.time(),
+                                symbol=symbol,
+                            )
+                        continue
+
+                # ── Automatic kill switch (evaluated once per tick) ──
+                if symbol == TRACKED_SYMBOLS[0]:
+                    await _kill_switch_check(current_equity)
+
+                # ── STRATEGY_MODE=trend_8h: validated slow-trend core replaces the 1m AI path ──
+                if STRATEGY_MODE == "trend_8h":
+                    if (symbol == TRACKED_SYMBOLS[0] and live_session_info["is_active"]
+                            and not advisory_cache.is_emergency_defense_active):
+                        boundary = int(time.time() // (8 * 3600))
+                        if boundary != _trend_last_boundary:
+                            _trend_last_boundary = boundary
+                            try:
+                                await _run_trend_rebalance(current_equity)
+                            except Exception as exc:
+                                logger.warning("Trend rebalance failed: %s", exc)
+                    continue
 
                 # Update rolling correlation price history
                 if tick.close > 0:
@@ -546,8 +1265,10 @@ async def process_ticks():
                     "azte_anomaly": azte_anomaly,
                     "is_clash_promoted": gov_decision.is_clash_promoted,
                 }
-                recent_ai_deliberations.append(deliberation_entry)
+                if live_session_info["is_active"]:
+                    recent_ai_deliberations.append(deliberation_entry)
 
+                traj_id = None
                 if active_live_collector:
                     last_trajectory_record_ts[symbol] = now_ts
                     try:
@@ -569,7 +1290,7 @@ async def process_ticks():
                                     "valid_flag": valid_flag,
                                 },
                                 macro_sentiment={"sentiment_score": deliberation_entry["sentiment_score"]},
-                                previous_candles_window=active_live_collector.get_recent_candles(),
+                                previous_candles_window=active_live_collector.get_recent_candles(symbol),
                             ),
                             llm_interaction=LLMInteraction(
                                 agent_role="advisory_agent",
@@ -592,7 +1313,8 @@ async def process_ticks():
                                 entry_price=tick.close,
                             ),
                         )
-                        active_live_collector._records[traj.trajectory_id] = traj
+                        active_live_collector.register(traj)
+                        traj_id = traj.trajectory_id
                     except Exception as exc:
                         logger.debug("Failed recording trajectory record: %s", exc)
 
@@ -601,62 +1323,80 @@ async def process_ticks():
                     symbol, dec_ms, signal, trigger_source, deg_level, risk_mult,
                 )
 
-                if signal in ("BUY", "SELL", "LONG", "SHORT"):
+                if live_session_info["is_active"] and signal in ("BUY", "SELL", "LONG", "SHORT"):
                     logger.info("TRADE DETECTED: %s %s (Degradation: %s, RiskMult: %.2f)", signal, symbol, deg_level, risk_mult)
+                    current_signed = _signed_notional(symbol, tick.close)
 
-                    if signal in ("BUY", "LONG"):
-                        # Phase 4 Inactivity Gate check: Block entries in low-vol chop
-                        if not gate_status.is_entry_allowed:
+                    target: float | None = None
+                    if signal in ("SELL", "SHORT") and current_signed > 0:
+                        # Closing an open long is ALWAYS allowed (capital preservation).
+                        target = 0.0
+                    elif gate_status.is_entry_allowed:
+                        allowed = portfolio_manager.is_trade_allowed(symbol, list(current_positions.keys()))
+                        if allowed:
+                            base_allocated = portfolio_manager.allocate_capital(
+                                symbol=symbol,
+                                total_equity=current_equity,
+                                current_positions=current_positions,
+                            )
+                            # Scale by degradation ladder, bounded by the CPPI cushion and
+                            # a hard per-symbol exposure cap applied to the ADAPTER book.
+                            allocated = min(
+                                base_allocated * risk_mult,
+                                cppi_max_exposure,
+                                current_equity * MAX_SYMBOL_EXPOSURE_PCT,
+                            )
+                            if allocated > 0:
+                                target = allocated if signal in ("BUY", "LONG") else -allocated
+                            else:
+                                logger.info("Portfolio Manager REJECTED %s %s: allocation budget exhausted", signal, symbol)
+                        else:
+                            logger.info("Portfolio Manager REJECTED %s %s: correlation or limit breach", signal, symbol)
+                    else:
+                        logger.info(
+                            "⛔ INACTIVITY GATE BLOCKED %s %s: %s (ADX=%.1f, ATR rank=%.1f%%)",
+                            signal, symbol, gate_status.reason, snapshot.adx, snapshot.atr_rank,
+                        )
+
+                    if target is not None:
+                        entry_pos = adapter_pos
+                        result = await _reconcile_position(symbol, target, tick.close, trajectory_id=traj_id)
+                        if result is None:
                             logger.info(
-                                "⛔ INACTIVITY GATE BLOCKED BUY %s: %s (ADX=%.1f, ATR rank=%.1f%%)",
-                                symbol, gate_status.reason, snapshot.adx, snapshot.atr_rank,
+                                "Position %s within band of target $%.0f (signed $%.0f) — no order sent",
+                                symbol, target, current_signed,
                             )
                         else:
-                            allowed = portfolio_manager.is_trade_allowed(symbol, list(current_positions.keys()))
-                            if allowed:
-                                base_allocated = portfolio_manager.allocate_capital(
-                                    symbol=symbol,
-                                    total_equity=current_equity,
-                                    current_positions=current_positions,
-                                )
-                                # Scale exposure dynamically via degradation ladder and CPPI cushion
-                                scaled_allocated = base_allocated * risk_mult
-                                allocated = min(scaled_allocated, cppi_max_exposure)
-
-                                if allocated > 0:
-                                    logger.info(
-                                        "Portfolio Manager ALLOWED BUY %s: Allocated $%.2f (Base: $%.2f, Mult: %.2f, CPPI Cap: $%.2f)",
-                                        symbol, allocated, base_allocated, risk_mult, cppi_max_exposure,
-                                    )
-                                    current_positions[symbol] = current_positions.get(symbol, 0.0) + allocated
-                                    await _execute_trade(symbol, "BUY", allocated, tick.close)
-                                else:
-                                    logger.info("Portfolio Manager REJECTED BUY %s: CPPI cushion or allocation limit reached ($%.2f)", symbol, allocated)
+                            logger.info(
+                                "Position reconciled %s → $%.0f: %s $%.0f (was $%.0f)",
+                                symbol, target, result["side"], result["notional"], current_signed,
+                            )
+                            if target == 0.0:
+                                current_positions.pop(symbol, None)
                             else:
-                                logger.info("Portfolio Manager REJECTED BUY %s: High correlation or limit breach", symbol)
-
-                    elif signal in ("SELL", "SHORT"):
-                        # Exits are NEVER blocked by Inactivity Gate (capital preservation)
-                        if symbol in current_positions or adapter_pos is not None:
-                            logger.info("Portfolio Manager CLOSING POSITION %s", symbol)
-                            allocated_amount = current_positions.pop(symbol, current_equity * 0.1)
-                            exec_resp = await _execute_trade(symbol, "SELL", allocated_amount, tick.close)
-
-                            # Ratchet realized profit into TwoTierVaultEngine floor
-                            if adapter_pos:
-                                cur_px = tick.close if tick.close > 0 else adapter_pos.entry_price
-                                realized_pnl = adapter_pos.unrealized_pnl(cur_px)
-                                fee = getattr(exec_resp, "fee", 0.0) if exec_resp else 0.0
-                                outcome = TradeOutcome(
+                                current_positions[symbol] = abs(target)
+                            # Ratchet realized PnL into the vault when reducing exposure.
+                            if entry_pos is not None and current_signed != 0.0 and abs(target) < abs(current_signed):
+                                cur_px = tick.close if tick.close > 0 else entry_pos.entry_price
+                                closed_fraction = (abs(current_signed) - abs(target)) / abs(current_signed)
+                                fee = getattr(result.get("resp"), "fee", 0.0)
+                                vault_engine.process_trade_close(TradeOutcome(
                                     trade_id=str(uuid.uuid4()),
-                                    realized_pnl=realized_pnl,
+                                    realized_pnl=entry_pos.unrealized_pnl(cur_px) * closed_fraction,
                                     execution_fee=fee,
                                     timestamp=time.time(),
-                                )
-                                vault_engine.process_trade_close(outcome)
-                                logger.info(
-                                    "Vault ratchet after trade close: Floor=$%.2f, Active=$%.2f, Total=$%.2f",
-                                    vault_engine.state.vault_floor, vault_engine.state.active_capital, vault_engine.state.total_equity,
+                                ))
+                            if target == 0.0 and entry_pos is not None and active_live_collector:
+                                px_exit = tick.close if tick.close > 0 else entry_pos.entry_price
+                                pnl_usd = entry_pos.unrealized_pnl(px_exit)
+                                active_live_collector.settle_trade(
+                                    trade_id=f"CLOSE-{symbol}-{int(time.time())}",
+                                    exit_price=px_exit,
+                                    pnl_usd=pnl_usd,
+                                    pnl_pct=(pnl_usd / max(entry_pos.entry_price * entry_pos.quantity, 1e-9)) * 100.0,
+                                    exit_reason="SIGNAL_EXIT",
+                                    exit_time=time.time(),
+                                    symbol=symbol,
                                 )
 
                 # Periodic Drift Check
@@ -666,7 +1406,10 @@ async def process_ticks():
                                 action["symbol"], action["amount_to_reduce"], action["reason"])
 
     except Exception as e:
-        logger.error("Tick processing error: %s", e)
+        # Self-healing: a single bad event must never leave the hot path headless.
+        logger.error("Tick processing error: %s — restarting consumer loop in 5s", e)
+        await asyncio.sleep(5.0)
+        asyncio.create_task(process_ticks())
 
 @app.get("/health")
 async def health():
@@ -835,6 +1578,16 @@ async def configure_strategy(
     return {"id": strategy_id, "status": new_status, "action": action}
 
 
+def _book_snapshot(symbol: str) -> dict:
+    """Real L2 snapshot derived from the live BBO buffer (empty lists when no feed)."""
+    bbo = order_book_bbo.get(symbol) or {}
+    return {
+        "symbol": symbol,
+        "bids": [{"price": float(b[0]), "size": float(b[1])} for b in (bbo.get("bids") or [])[:5]],
+        "asks": [{"price": float(a[0]), "size": float(a[1])} for a in (bbo.get("asks") or [])[:5]],
+    }
+
+
 async def get_telemetry_snapshot() -> dict:
     """Consolidated telemetry snapshot for Phase 6 Mission Control."""
     current_eq = await paper_adapter.get_equity()
@@ -843,6 +1596,11 @@ async def get_telemetry_snapshot() -> dict:
     cushion = max(0.0, vault_st.total_equity - vault_st.vault_floor)
     cppi_exposure = vault_engine.calculate_cppi_max_exposure()
     active_kelly = vault_engine.calculate_active_kelly()
+    max_drawdown_pct = (
+        round((vault_st.peak_equity - vault_st.total_equity) / vault_st.peak_equity * 100, 2)
+        if vault_st.peak_equity > 0
+        else 0.0
+    )
 
     # Positions
     positions = await paper_adapter.get_positions()
@@ -882,48 +1640,11 @@ async def get_telemetry_snapshot() -> dict:
         for r in paper_adapter.shadow_tracker.get_recent_records(10)
     ]
 
-    # Discover saved datasets in datasets/live_paper/
-    saved_datasets = []
-    dataset_dir = Path("datasets/live_paper")
-    if dataset_dir.exists():
-        for f in sorted(dataset_dir.glob("*.parquet"), key=os.path.getmtime, reverse=True):
-            try:
-                saved_datasets.append({
-                    "filename": f.name,
-                    "parquet_path": str(f),
-                    "jsonl_path": str(f.with_suffix(".jsonl")),
-                    "size_kb": round(f.stat().st_size / 1024, 1),
-                    "created_at": f.stat().st_mtime,
-                })
-            except Exception:
-                pass
+    # Trajectory datasets are an internal training asset — never surfaced to the frontend.
 
-    # Provide realistic fallback ticks if kafka has not sent ticks yet
+    # Live buffers only — empty means the feed has not delivered yet (no synthetic data).
     display_ticks = list(recent_incoming_ticks)
-    if not display_ticks:
-        display_ticks = [
-            {"timestamp": time.time(), "symbol": "BTC/USDC:USDC", "price": 64280.50, "bid": 64278.00, "ask": 64283.00, "spread_bps": 0.78, "funding_rate_1h": 0.0001, "volume": 142.5, "latency_ms": 12.4},
-            {"timestamp": time.time() - 1, "symbol": "ETH/USDC:USDC", "price": 3485.20, "bid": 3484.50, "ask": 3485.90, "spread_bps": 1.20, "funding_rate_1h": 0.00008, "volume": 890.1, "latency_ms": 14.1},
-            {"timestamp": time.time() - 2, "symbol": "SOL/USDC:USDC", "price": 148.60, "bid": 148.55, "ask": 148.65, "spread_bps": 1.45, "funding_rate_1h": 0.00015, "volume": 5210.0, "latency_ms": 11.8},
-        ]
-
-    # Provide realistic fallback deliberations if none generated yet
     display_deliberations = list(recent_ai_deliberations)
-    if not display_deliberations:
-        display_deliberations = [
-            {
-                "timestamp": time.time(),
-                "symbol": "BTC/USDC:USDC",
-                "signal": "HOLD",
-                "confidence": 0.72,
-                "reasoning": "L0_FULL_AI: Range-bound consolidation. RSI 52.4 neutral, MACD momentum steady. Inactivity Gate trend check passed (ADX=24.2).",
-                "sentiment_score": 0.15,
-                "degradation_level": "L0_FULL_AI",
-                "risk_multiplier": 1.0,
-                "latency_ms": 0.85,
-                "advisory_age_sec": 12.0,
-            }
-        ]
 
     return {
         "vault": {
@@ -957,51 +1678,14 @@ async def get_telemetry_snapshot() -> dict:
         },
         "incoming_data": {
             "recent_ticks": display_ticks,
-            "order_book": {
-                "symbol": "BTC/USDC:USDC",
-                "bids": [
-                    {"price": float(b[0]), "size": float(b[1])}
-                    for b in order_book_bbo.get("BTC/USDC:USDC", {}).get("bids", [])[:5]
-                ] if (order_book_bbo.get("BTC/USDC:USDC", {}).get("bids")) else [
-                    {"price": round((display_ticks[0]["price"] if display_ticks else 82400.0) - (i * 2.5 + 1.0), 2), "size": round(2.0 + i * 3.1, 2)}
-                    for i in range(5)
-                ],
-                "asks": [
-                    {"price": float(a[0]), "size": float(a[1])}
-                    for a in order_book_bbo.get("BTC/USDC:USDC", {}).get("asks", [])[:5]
-                ] if (order_book_bbo.get("BTC/USDC:USDC", {}).get("asks")) else [
-                    {"price": round((display_ticks[0]["price"] if display_ticks else 82400.0) + (i * 2.5 + 1.0), 2), "size": round(1.8 + i * 2.7, 2)}
-                    for i in range(5)
-                ],
-            },
-            "order_books": {
-                s: {
-                    "symbol": s,
-                    "bids": [
-                        {"price": float(b[0]), "size": float(b[1])}
-                        for b in order_book_bbo.get(s, {}).get("bids", [])[:5]
-                    ] if (order_book_bbo.get(s, {}).get("bids")) else [
-                        {"price": round((paper_adapter._prices.get(s, 100.0)) - (i * (0.0005 * paper_adapter._prices.get(s, 100.0)) + 0.1), 2), "size": round(1.0 + i * 2.0, 2)}
-                        for i in range(5)
-                    ],
-                    "asks": [
-                        {"price": float(a[0]), "size": float(a[1])}
-                        for a in order_book_bbo.get(s, {}).get("asks", [])[:5]
-                    ] if (order_book_bbo.get(s, {}).get("asks")) else [
-                        {"price": round((paper_adapter._prices.get(s, 100.0)) + (i * (0.0005 * paper_adapter._prices.get(s, 100.0)) + 0.1), 2), "size": round(1.0 + i * 2.0, 2)}
-                        for i in range(5)
-                    ],
-                }
-                for s in ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
-            },
+            "order_book": _book_snapshot("BTC/USDC:USDC"),
+            "order_books": {s: _book_snapshot(s) for s in TRACKED_SYMBOLS},
             "indicators": {
                 s: strat.indicators for s, strat in strategies.items() if hasattr(strat, "indicators") and strat.indicators
             },
-            "latest_prices": {
-                s: paper_adapter._prices.get(s, 0.0) for s in ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
-            },
+            "latest_prices": {s: paper_adapter._prices.get(s) for s in TRACKED_SYMBOLS},
             "order_book_bbo": order_book_bbo,
-            "stream_active": True,
+            "stream_active": bool(display_ticks),
         },
         "ai_reasoning": {
             "recent_deliberations": display_deliberations,
@@ -1011,7 +1695,6 @@ async def get_telemetry_snapshot() -> dict:
             **live_session_info,
             "elapsed_seconds": round(time.time() - live_session_info["started_at"], 1) if (live_session_info["is_active"] and live_session_info["started_at"]) else 0.0,
         },
-        "saved_datasets": saved_datasets,
         "positions": pos_data,
         "execution": {
             "resting_orders_count": len(paper_adapter._resting_orders),
@@ -1029,6 +1712,31 @@ async def get_telemetry_snapshot() -> dict:
             },
             "recent_shadow_trades": recent_shadow,
         },
+        "performance": {
+            **paper_adapter.scorecard(),
+            "peak_equity": round(vault_st.peak_equity, 2),
+            "vault_floor": round(vault_st.vault_floor, 2),
+            "cushion": round(cushion, 2),
+            "max_drawdown_pct": max_drawdown_pct,
+        },
+        "kill_switch": {
+            "triggered": _kill_switch_triggered,
+            "reason": _kill_switch_reason,
+            "max_drawdown_pct": KILL_SWITCH_MAX_DRAWDOWN_PCT,
+            "max_session_loss_pct": KILL_SWITCH_MAX_SESSION_LOSS_PCT,
+            "emergency_defense_active": advisory_cache.is_emergency_defense_active,
+        },
+        "trend": {
+            "mode": STRATEGY_MODE,
+            "last_boundary": _trend_last_boundary,
+            "next_rebalance_epoch": (_trend_last_boundary + 1) * 8 * 3600 if _trend_last_boundary >= 0 else None,
+            "last_plans": {k: dict(v) for k, v in _trend_last_plans.items()},
+        },
+        "feed": {
+            "last_tick_age_sec": round(time.time() - _last_tick_wall_ts, 1) if _last_tick_wall_ts else None,
+            "healthy": bool(_last_tick_wall_ts) and (time.time() - _last_tick_wall_ts) < FEED_STALENESS_SECONDS,
+            "stale_freeze_engaged": _feed_stale_freeze,
+        },
         "timestamp": time.time(),
     }
 
@@ -1037,11 +1745,31 @@ async def get_telemetry_snapshot() -> dict:
 @app.post("/telemetry/session/start")
 @app.post("/session/start")
 async def start_session():
-    """Start live paper trading session and trajectory recording."""
+    """Start a FRESH live paper trading session (clean paper account + trajectory recording)."""
     global active_live_collector, live_session_info, last_1m_candle_ts, azte_filters
+    global vault_engine, inactivity_gate, current_positions, available_capital
+    global _trend_last_boundary
+
+    # ── Fresh paper account: wipe every prior position / order / P&L (scorecard → zero). ──
+    # This intentionally leaves market data, streaming indicators and the
+    # news/sentiment caches untouched — only the paper trading resets.
+    paper_adapter.reset()
+    current_positions.clear()
+    available_capital = paper_adapter.initial_capital
+    vault_engine = TwoTierVaultEngine(
+        initial_capital=paper_adapter.initial_capital,
+        floor_ratio=float(os.environ.get("VAULT_FLOOR_RATIO", "0.85")),
+        sweep_fraction=float(os.environ.get("VAULT_SWEEP_FRACTION", "0.40")),
+    )
+    inactivity_gate = _new_inactivity_gate()
+
     last_1m_candle_ts.clear()
     azte_filters.clear()
     gemini_governor.reset()
+    _trend_last_boundary = -1      # first tick after START rebalances the trend core
+    _pending_maker.clear()
+    _trend_last_plans.clear()
+    _last_order_ts.clear()         # fresh session: no stale churn throttles
     equity = await paper_adapter.get_equity()
     active_live_collector = TrajectoryCollector(
         scenario_name="live_paper",
@@ -1057,7 +1785,11 @@ async def start_session():
         "trades_count": 0,
         "last_summary": None,
     }
-    logger.info("🟢 LIVE PAPER TRADING SESSION STARTED: %s", active_live_collector.session_id)
+    # Fresh AI deliberation panel for this run, and wake the multi-agent supervisor.
+    recent_ai_deliberations.clear()
+    if advisory_supervisor and not advisory_supervisor.status["running"]:
+        await advisory_supervisor.start()
+    logger.info("🟢 FRESH LIVE PAPER TRADING SESSION STARTED: %s", active_live_collector.session_id)
     return {"status": "started", "session": live_session_info}
 
 
@@ -1065,20 +1797,85 @@ async def start_session():
 @app.post("/telemetry/session/stop")
 @app.post("/session/stop")
 async def stop_session():
-    """Stop live paper trading session, commit datasets to datasets/live_paper/."""
+    """Stop live paper trading session, commit datasets to datasets/live_paper/.
+
+    The session is ALWAYS released, even if the dataset commit fails — a bad
+    commit must never leave the system stuck in a phantom "RUNNING" state.
+    """
     global active_live_collector, live_session_info, last_1m_candle_ts, azte_filters
+    global _last_finished_collector
     if not active_live_collector:
         return {"status": "not_running", "saved": False, "message": "No active session"}
+    collector = active_live_collector
+    try:
+        summary = collector.finalize_and_save(output_base_dir="datasets")
+    except Exception as e:
+        logger.error("Dataset finalization failed: %s", e, exc_info=True)
+        summary = {"saved": False, "error": f"{type(e).__name__}: {e}"}
 
-    summary = active_live_collector.finalize_and_save(output_base_dir="datasets")
+    # Release the session regardless of commit outcome.
+    _last_finished_collector = collector  # keep scoreable records for /eval/signals
     live_session_info["is_active"] = False
     live_session_info["last_summary"] = summary
     active_live_collector = None
     last_1m_candle_ts.clear()
     azte_filters.clear()
+    # Cancel any maker orders still working — nothing should fill after the session ends.
+    for _sym, _state in list(_pending_maker.items()):
+        try:
+            await paper_adapter.cancel_order(_state["order_id"])
+        except Exception:
+            pass
+    _pending_maker.clear()
     gemini_governor.reset()
+    # Halt the multi-agent supervisor while idle. Bounded so a slow in-flight LLM
+    # call can never hang this request (the gateway times out at 30s).
+    if advisory_supervisor and advisory_supervisor.status["running"]:
+        try:
+            await asyncio.wait_for(advisory_supervisor.stop(), timeout=5.0)
+        except Exception as e:
+            logger.warning("Supervisor shutdown timed out (non-fatal): %s", e)
+
+    if summary.get("error"):
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Session stopped, but dataset commit failed — "
+                f"{summary.get('error', 'unknown error')}"
+            ),
+        )
+    # Persist an account snapshot next to the dataset so a session's outcome
+    # survives restarts (paper state is in-memory and otherwise unrecoverable).
+    account = None
+    try:
+        positions = await paper_adapter.get_positions()
+        account = {
+            "session_id": collector.session_id,
+            "stopped_at": time.time(),
+            "performance": paper_adapter.scorecard(),
+            "positions": [
+                {
+                    "symbol": pos.symbol,
+                    "side": pos.side.value if hasattr(pos.side, "value") else str(pos.side),
+                    "quantity": pos.quantity,
+                    "entry_price": pos.entry_price,
+                    "current_price": pos.current_price,
+                    "unrealized_pnl": pos.unrealized_pnl,
+                }
+                for pos in positions
+            ],
+            "kill_switch": {"triggered": _kill_switch_triggered, "reason": _kill_switch_reason},
+            "dataset": summary,
+        }
+        if summary.get("saved") and summary.get("parquet_path"):
+            snap_path = Path(summary["parquet_path"]).with_suffix(".summary.json")
+            snap_path.write_text(json.dumps(account, indent=2))
+            account["summary_path"] = str(snap_path)
+        _append_track_record(account)
+    except Exception as exc:
+        logger.warning("Session summary snapshot failed: %s", exc)
     logger.info("🛑 LIVE PAPER TRADING SESSION STOPPED & COMMITTED: %s", summary)
-    return {"status": "stopped", "summary": summary}
+    return {"status": "stopped", "summary": summary, "account": account}
 
 
 @app.get("/api/telemetry/datasets")
@@ -1169,6 +1966,11 @@ class AdvisoryEvalRequest(BaseModel):
 @app.post("/advisory/evaluate")
 async def trigger_advisory_evaluation(req: AdvisoryEvalRequest):
     """Trigger immediate live multi-agent AI deliberation for a symbol."""
+    if not live_session_info["is_active"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Live paper session is not running — start it first.",
+        )
     if not advisory_supervisor:
         raise HTTPException(status_code=503, detail="Advisory supervisor not running")
 
@@ -1195,9 +1997,22 @@ class ManualPaperOrderRequest(BaseModel):
 @app.post("/order/manual")
 async def execute_manual_paper_trade(req: ManualPaperOrderRequest):
     """Interactively place a simulated paper trade to test execution and vault mechanics."""
-    cur_px = paper_adapter._prices.get(req.symbol) or (
-        recent_incoming_ticks[0]["price"] if recent_incoming_ticks else 82500.0
-    )
+    if not live_session_info["is_active"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Live paper session is not running — start it first.",
+        )
+    cur_px = paper_adapter._prices.get(req.symbol)
+    if not cur_px:
+        tick = next(
+            (t for t in reversed(recent_incoming_ticks) if t.get("symbol") == req.symbol), None
+        )
+        cur_px = tick["price"] if tick else None
+    if not cur_px or cur_px <= 0:
+        raise HTTPException(
+            status_code=503,
+            detail=f"No live price for {req.symbol} yet — cannot simulate an order.",
+        )
     amt = req.amount_usd
     if amt <= 0.0 and req.quantity > 0.0:
         amt = req.quantity * cur_px
@@ -1215,6 +2030,55 @@ async def execute_manual_paper_trade(req: ManualPaperOrderRequest):
         "amount_usd": amt,
         "filled_price": exec_resp.filled_price,
         "fee": getattr(exec_resp, "fee", 0.0),
+    }
+
+
+@app.get("/api/telemetry/eval/signals")
+@app.get("/telemetry/eval/signals")
+@app.get("/eval/signals")
+async def eval_signals():
+    """Edge evaluation of live signals vs their recorded forward returns.
+
+    Reports per-signal-class directional forward returns, hit rates and
+    confidence-bucket calibration from the active (or most recent) session.
+    """
+    collector = active_live_collector or _last_finished_collector
+    if collector is None:
+        return {"session_id": None, "coverage": {"records": 0, "scoreable": 0},
+                "by_signal": {}, "by_confidence": []}
+    return _compute_signal_eval(collector)
+
+
+@app.get("/api/telemetry/track-record")
+@app.get("/telemetry/track-record")
+@app.get("/track-record")
+async def get_track_record():
+    """Cumulative paper-trading track record across manually-run sessions.
+
+    Each session starts from the $100k base; cumulative ROI is compounded across
+    sessions as an approximation of parking the same capital continuously.
+    """
+    try:
+        entries = json.loads(_TRACK_RECORD_PATH.read_text()) if _TRACK_RECORD_PATH.exists() else []
+    except Exception:
+        entries = []
+    entries = [e for e in entries if isinstance(e, dict)]
+    cum = 1.0
+    curve = []
+    for e in entries:
+        roi = float(e.get("roi_pct") or 0.0) / 100.0
+        cum *= (1.0 + roi)
+        curve.append({
+            "stopped_at": e.get("stopped_at"),
+            "session_id": e.get("session_id"),
+            "session_roi_pct": e.get("roi_pct"),
+            "cumulative_roi_pct": round((cum - 1.0) * 100.0, 3),
+        })
+    return {
+        "sessions": len(entries),
+        "cumulative_roi_pct": round((cum - 1.0) * 100.0, 3),
+        "curve": curve[-200:],
+        "entries": entries[-200:],
     }
 
 
@@ -1275,9 +2139,12 @@ async def emergency_flatten():
 
 @app.post("/emergency/reset")
 async def emergency_reset():
-    """De-arm emergency defense circuit breaker."""
+    """De-arm emergency defense circuit breaker and the automatic kill switch."""
+    global _kill_switch_triggered, _kill_switch_reason
     advisory_cache.set_emergency_defense(False)
-    logger.info("EMERGENCY DEFENSE DE-ARMED / RESET")
+    _kill_switch_triggered = False
+    _kill_switch_reason = ""
+    logger.info("EMERGENCY DEFENSE DE-ARMED / RESET (kill switch cleared)")
     return {
         "status": "reset",
         "emergency_defense_active": advisory_cache.is_emergency_defense_active,
@@ -1368,6 +2235,33 @@ async def ingest_sentiment_dossier(req: DossierIngestRequest):
         raise HTTPException(status_code=500, detail=f"Dossier parsing failed: {e}")
 
 
+@app.get("/api/telemetry/sentiment/history/{symbol:path}")
+@app.get("/telemetry/sentiment/history/{symbol:path}")
+@app.get("/sentiment/history/{symbol:path}")
+async def get_sentiment_history(
+    symbol: str,
+    limit: int = 200,
+    db: AsyncSession = Depends(get_db),
+):
+    """Evaluable sentiment time series for a symbol (TimescaleDB / Postgres)."""
+    rows = await SentimentHistoryRepo.recent(db, symbol=symbol, limit=limit)
+    return {
+        "symbol": symbol,
+        "count": len(rows),
+        "history": [
+            {
+                "time": r.time.isoformat() if r.time else None,
+                "score": r.score,
+                "confidence": r.confidence,
+                "tone_avg": r.tone_avg,
+                "geo_score": r.geo_score,
+                "source": r.source,
+            }
+            for r in rows
+        ],
+    }
+
+
 @app.get("/api/telemetry/sentiment/{symbol:path}")
 @app.get("/telemetry/sentiment/{symbol:path}")
 @app.get("/sentiment/{symbol:path}")
@@ -1447,6 +2341,281 @@ async def trigger_deep_research(req: DeepResearchTriggerRequest):
     except Exception as e:
         logger.error("Deep research session failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Deep research failed: {e}")
+
+
+# ── Terminal chart candles ──────────────────────────────────────────────────
+_INTERVAL_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
+
+
+def _bucket_candles(ticks: list[dict], interval_seconds: int, limit: int) -> list[dict]:
+    """Aggregate raw live ticks into OHLCV buckets (epoch-second timestamps)."""
+    buckets: dict[int, dict] = {}
+    for t in ticks:
+        price = float(t.get("price") or 0.0)
+        if price <= 0:
+            continue
+        ts = float(t.get("timestamp") or 0.0)
+        bucket = int(ts // interval_seconds) * interval_seconds
+        row = buckets.get(bucket)
+        if row is None:
+            buckets[bucket] = {
+                "time": bucket,
+                "open": price,
+                "high": price,
+                "low": price,
+                "close": price,
+                "volume": float(t.get("volume") or 0.0),
+            }
+        else:
+            row["high"] = max(row["high"], price)
+            row["low"] = min(row["low"], price)
+            row["close"] = price
+            row["volume"] += float(t.get("volume") or 0.0)
+    return [buckets[k] for k in sorted(buckets)][-limit:]
+
+
+_HYPERLIQUID_INFO_URL = "https://api.hyperliquid.xyz/info"
+_INTERVAL_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "1d": 86_400_000}
+_candle_cache: dict[str, dict] = {}
+CANDLE_CACHE_TTL_SECONDS = 55.0
+
+
+async def _fetch_hyperliquid_candles(symbol: str, interval: str, limit: int) -> list[dict]:
+    """Real OHLCV history from the Hyperliquid L1 (the venue) for chart backfill."""
+    key = f"{symbol}|{interval}|{limit}"
+    cached = _candle_cache.get(key)
+    now = time.time()
+    if cached and (now - cached["ts"]) < CANDLE_CACHE_TTL_SECONDS:
+        return cached["candles"]
+
+    coin = symbol.split("/")[0].upper()
+    end_ms = int(now * 1000)
+    start_ms = end_ms - _INTERVAL_MS[interval] * limit
+    payload = {
+        "type": "candleSnapshot",
+        "req": {"coin": coin, "interval": interval, "startTime": start_ms, "endTime": end_ms},
+    }
+    async with httpx.AsyncClient(timeout=6.0) as client:
+        resp = await client.post(_HYPERLIQUID_INFO_URL, json=payload)
+        resp.raise_for_status()
+        raw = resp.json()
+
+    candles = [
+        {
+            "time": int(k["t"] // 1000),
+            "open": float(k["o"]),
+            "high": float(k["h"]),
+            "low": float(k["l"]),
+            "close": float(k["c"]),
+            "volume": float(k["v"]),
+        }
+        for k in raw
+        if isinstance(k, dict) and "t" in k
+    ]
+    _candle_cache[key] = {"ts": now, "candles": candles}
+    return candles
+
+
+@app.get("/api/telemetry/candles/{symbol:path}")
+@app.get("/telemetry/candles/{symbol:path}")
+@app.get("/candles/{symbol:path}")
+async def get_candles(symbol: str, response: Response, interval: str = "1m", limit: int = 300):
+    """OHLCV candles: real Hyperliquid history backfilled + live engine ticks overlaid."""
+    response.headers["Cache-Control"] = "no-store"
+    interval = interval if interval in _INTERVAL_SECONDS else "1m"
+    interval_seconds = _INTERVAL_SECONDS[interval]
+    limit = max(10, min(int(limit), 1000))
+
+    try:
+        backfill = await _fetch_hyperliquid_candles(symbol, interval, limit)
+    except Exception as e:
+        logger.debug("Hyperliquid backfill unavailable for %s: %s", symbol, e)
+        backfill = []
+
+    live = _bucket_candles(list(symbol_tick_history.get(symbol, ())), interval_seconds, limit)
+
+    merged = {c["time"]: c for c in backfill}
+    for c in live:
+        prev = merged.get(c["time"])
+        # Keep the exchange-reported volume when the live tick omits it.
+        if prev and (c.get("volume") or 0) <= 0 and (prev.get("volume") or 0) > 0:
+            c = {**c, "volume": prev["volume"]}
+        merged[c["time"]] = c
+    candles = [merged[t] for t in sorted(merged)][-limit:]
+
+    if live and backfill:
+        source = "hyperliquid+live"
+    elif live:
+        source = "live"
+    elif backfill:
+        source = "hyperliquid"
+    else:
+        source = "unavailable"
+
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "source": source,
+        "candles": candles,
+        "timestamp": time.time(),
+    }
+
+
+# ── Terminal market stats (24h change / funding / OI) ───────────────────────
+_markets_cache: dict[str, object] = {"ts": 0.0, "payload": None}
+MARKETS_CACHE_TTL_SECONDS = 10.0
+
+
+async def _fetch_hyperliquid_markets(symbols: list[str]) -> dict:
+    """Live per-asset market stats from the Hyperliquid L1 (one call for all assets)."""
+    now = time.time()
+    cached = _markets_cache["payload"]
+    if cached is not None and (now - float(_markets_cache["ts"])) < MARKETS_CACHE_TTL_SECONDS:
+        return cached
+
+    async with httpx.AsyncClient(timeout=6.0) as client:
+        resp = await client.post(_HYPERLIQUID_INFO_URL, json={"type": "metaAndAssetCtxs"})
+        resp.raise_for_status()
+        meta, ctxs = resp.json()
+
+    index = {a.get("name"): i for i, a in enumerate(meta.get("universe", []))}
+    markets: dict[str, dict] = {}
+    for sym in symbols:
+        i = index.get(sym.split("/")[0].upper())
+        if i is None or i >= len(ctxs):
+            continue
+        c = ctxs[i]
+        mark = float(c.get("markPx") or c.get("midPx") or 0)
+        prev = float(c.get("prevDayPx") or 0)
+        markets[sym] = {
+            "mark": mark,
+            "prev_day": prev,
+            "change_24h_pct": round((mark - prev) / prev * 100, 2) if prev else None,
+            "funding": float(c.get("funding") or 0),
+            "open_interest": float(c.get("openInterest") or 0),
+            "day_volume_usd": float(c.get("dayNtlVlm") or 0),
+            "oracle": float(c.get("oraclePx") or 0),
+        }
+
+    payload = {"markets": markets, "timestamp": now}
+    _markets_cache["ts"] = now
+    _markets_cache["payload"] = payload
+    return payload
+
+
+@app.get("/api/telemetry/markets")
+@app.get("/telemetry/markets")
+@app.get("/markets")
+async def get_markets():
+    """Live 24h market stats for the tracked perpetuals."""
+    try:
+        return await _fetch_hyperliquid_markets(TRACKED_SYMBOLS)
+    except Exception as e:
+        logger.debug("Hyperliquid market stats unavailable: %s", e)
+        return {"markets": {}, "timestamp": time.time()}
+
+
+# ── Terminal news + per-ticker sentiment ────────────────────────────────────
+_NEWS_KEYWORD_SYMBOLS = [
+    (("btc", "bitcoin"), "BTC/USDC:USDC"),
+    (("eth", "ethereum", "ether"), "ETH/USDC:USDC"),
+    (("sol", "solana"), "SOL/USDC:USDC"),
+]
+_SENTIMENT_SYMBOLS = TRACKED_SYMBOLS
+
+
+def _tag_article_symbols(text: str) -> list[str]:
+    """Lightweight keyword tagging (the analyzer has no NER) mapping text → perp symbols."""
+    lowered = (text or "").lower()
+    return [sym for keys, sym in _NEWS_KEYWORD_SYMBOLS if any(k in lowered for k in keys)]
+
+
+# Multi-source aggregation + materiality gating lives in
+# quantioa.services.sentiment.news_feed (shared with the deep-research engine).
+
+
+@app.get("/api/telemetry/news")
+@app.get("/telemetry/news")
+@app.get("/news")
+async def get_news(symbols: str | None = None, limit: int = 30):
+    """Worldwide multi-source news feed (crypto RSS + Google News + GDELT) with free lexicon tone.
+
+    All sources are free / keyless. Articles are de-duplicated and scored with a
+    local finance lexicon, then aggregated into a global geopolitical/macro read.
+    """
+    limit = max(1, min(int(limit), 150))
+    now = time.time()
+
+    cache_age = now - float(_news_cache["ts"])
+    if _news_cache["payload"] is None or cache_age >= NEWS_CACHE_TTL_SECONDS:
+        try:
+            import feedparser  # noqa: F401
+        except ImportError:
+            return {
+                "available": False,
+                "hint": "RSS parser unavailable; install feedparser in the trading-engine image.",
+                "articles": [],
+                "by_symbol": {},
+                "global": {},
+            }
+        from quantioa.services.sentiment.news_feed import aggregate_news
+
+        keywords = None
+        if symbols:
+            keywords = [s.strip().lower() for s in symbols.split(",") if s.strip()]
+        try:
+            agg = await aggregate_news(keywords)
+            _news_cache["payload"] = agg["articles"]
+            _news_cache["market"] = agg["global"]
+        except Exception as e:
+            logger.warning("News aggregation failed: %s", e)
+            _news_cache["payload"] = []
+            _news_cache["market"] = {}
+        _news_cache["ts"] = now
+
+    articles = list(_news_cache["payload"] or [])
+    market = _news_cache.get("market") or {}
+
+    by_symbol: dict[str, dict] = {}
+    for sym in _SENTIMENT_SYMBOLS:
+        data = await sentiment_cache.get(sym)
+        age = await sentiment_cache.get_age_seconds(sym)
+        if not data:
+            by_symbol[sym] = {"available": False, "score": 0.0}
+            continue
+        by_symbol[sym] = {
+            "available": True,
+            "score": float(data.get("score", 0.0)),
+            "confidence": float(data.get("confidence", 0.0)),
+            "stale": age is not None and age > 8 * 3600,
+            "age_seconds": round(age, 1) if age is not None else 0.0,
+            "summary": data.get("summary", ""),
+            "catalysts": data.get("catalysts", []),
+            "risks": data.get("risks", []),
+            "factors": data.get("factors", {}),
+        }
+
+    tagged: list[dict] = []
+    for item in articles[:limit]:
+        text = f"{item.get('title', '')} {item.get('snippet', '')}"
+        tags = _tag_article_symbols(text)
+        primary = tags[0] if tags else None
+        tagged.append({
+            **item,
+            "symbols": tags,
+            "sentiment_score": by_symbol.get(primary, {}).get("score") if primary else None,
+        })
+
+    top_sources = Counter((a.get("source") or "?") for a in tagged).most_common(8)
+
+    return {
+        "available": True,
+        "count": len(tagged),
+        "articles": tagged,
+        "by_symbol": by_symbol,
+        "global": {**market, "sources": [{"name": n, "count": c} for n, c in top_sources]},
+        "timestamp": now,
+    }
 
 
 if __name__ == "__main__":

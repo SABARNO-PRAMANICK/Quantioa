@@ -1,0 +1,66 @@
+{
+  "session_id": "live_paper_1792344925_bccd39",
+  "stopped_at": 1792402260.1007097,
+  "performance": {
+    "initial_capital": 100000.0,
+    "cash": 97436.16,
+    "realized_pnl": -2530.4,
+    "unrealized_pnl": 388.7,
+    "total_equity": 97824.86,
+    "total_pnl": -2175.14,
+    "roi_pct": -2.18,
+    "trades_closed": 3,
+    "wins": 0,
+    "losses": 3,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "avg_win": 0.0,
+    "avg_loss": 843.47,
+    "total_fees_paid": 33.44,
+    "accrued_funding": 0.0,
+    "open_positions": 3
+  },
+  "positions": [
+    {
+      "symbol": "BTC/USDC:USDC",
+      "side": "LONG",
+      "quantity": 0.59427628,
+      "entry_price": 82153.44505229987,
+      "current_price": 82807.5,
+      "unrealized_pnl": 388.6893412348297
+    },
+    {
+      "symbol": "SOL/USDC:USDC",
+      "side": "LONG",
+      "quantity": 0.0,
+      "entry_price": 104.14761344539887,
+      "current_price": 105.775,
+      "unrealized_pnl": 0.0
+    },
+    {
+      "symbol": "ETH/USDC:USDC",
+      "side": "LONG",
+      "quantity": 0.00043797,
+      "entry_price": 2409.2,
+      "current_price": 2431.75,
+      "unrealized_pnl": 0.00987622350000008
+    }
+  ],
+  "kill_switch": {
+    "triggered": false,
+    "reason": ""
+  },
+  "dataset": {
+    "session_id": "live_paper_1792344925_bccd39",
+    "scenario": "live_paper",
+    "run_number": 19,
+    "total_records": 4,
+    "trades_count": 4,
+    "wins": 0,
+    "losses": 2,
+    "total_pnl_usd": -1860.02,
+    "parquet_path": "datasets/live_paper/live_paper_run_19.parquet",
+    "jsonl_path": "datasets/live_paper/live_paper_run_19.jsonl",
+    "saved": true
+  }
+}
