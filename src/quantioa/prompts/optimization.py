@@ -37,7 +37,11 @@ SYSTEM = (
     "5. RSI (14): Trend continuation & pullbacks. For SHORT, RSI < 60 confirms downward momentum. For LONG, RSI > 40 confirms upward momentum.\n"
     "6. MACD HISTOGRAM: LONG requires MACD_H positive or curling up. "
     "SHORT requires MACD_H negative or deteriorating.\n"
-    "7. OPEN INTEREST / ORDER FLOW: Active if recorded; bypassed if 0.0.\n\n"
+    "7. OPEN INTEREST / ORDER FLOW & VOLUME: Active if recorded; bypassed if 0.0. "
+    "Evaluate CVD 5m Slope, L2 Order Book Imbalance (OBI in [-1,+1]), Taker Buy %, RVOL, "
+    "Absorption Divergence (BEARISH_ABSORPTION = price HH with lower CVD -> exhaustion; "
+    "BULLISH_ABSORPTION = price LL with higher CVD -> accumulation), and Aggressive Sweeps (<1s >3x bursts). "
+    "Never chase a LONG into BEARISH_ABSORPTION or a SHORT into BULLISH_ABSORPTION.\n\n"
 
     "=== TIER 3: MACRO & ON-CHAIN ===\n"
     "8. VWAP DELTA: Check positioning relative to VWAP.\n"
@@ -96,8 +100,12 @@ def user_prompt(
     current_price = indicators.get("close", 0)
     funding_rate = indicators.get("funding_rate", 0)
     oi_delta = indicators.get("oi_delta", 0)
-    cvd = indicators.get("cvd", 0)
-    ofi = indicators.get("ofi", 0)
+    cvd = indicators.get("cvd_5m_slope", indicators.get("cvd", 0))
+    ofi = indicators.get("obi", indicators.get("ofi", 0))
+    buy_ratio = indicators.get("buy_ratio", 0.5)
+    rvol = indicators.get("rvol", 1.0)
+    divergence = indicators.get("divergence") or "NONE"
+    latest_sweep = indicators.get("latest_sweep") or "NONE"
 
     regime = macro_state.get("regime", "UNKNOWN")
     volatility = macro_state.get("volatility", "NORMAL")
@@ -135,7 +143,8 @@ def user_prompt(
         f"VWAP Delta: {close_vs_vwap:+.2f}%\n"
         f"EMA Delta: {price_vs_ema:+.2f}%\n"
         f"Funding Rate: {funding_rate:+.6f}\n"
-        f"OI Delta: {oi_delta:+.2f}% | CVD: {cvd:+.2f} | OFI: {ofi:+.2f}\n"
+        f"OI Delta: {oi_delta:+.2f}% | CVD 5m Slope: {cvd:+.2f} | L2 OBI: {ofi:+.2f} | Taker Buy: {buy_ratio * 100:.0f}% | RVOL: {rvol:.2f}x\n"
+        f"Microstructure Alerts: Divergence={divergence} | Latest Sweep={latest_sweep}\n"
         f"Indicators: RSI={rsi:.1f} | MACD_H={macd_hist:.4f}\n"
         f"ATR (14-period): {atr:.2f} | Current Price: ${current_price:,.2f}\n"
         f"{candles_block}\n"

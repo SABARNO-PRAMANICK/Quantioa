@@ -75,6 +75,9 @@ CRYPTO_PERP_ASSETS = {
     "RENDER/USDC:USDC": "AI/Compute",
     "FET/USDC:USDC": "AI/Compute",
     "TAO/USDC:USDC": "AI/Compute",
+
+    # Tokenized Commodities (Gold)
+    "PAXG/USDC:USDC": "Commodities",
 }
 
 

@@ -106,3 +106,7 @@ _agents/
 _agent/
 *.zip
 .commandcode
+
+# Local LLM router manifest & runtime sentiment research outputs
+config/llm-router.yaml
+datasets/sentiment_research/

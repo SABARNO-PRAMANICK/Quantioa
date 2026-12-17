@@ -1,142 +1,182 @@
-# Quantioa — Institutional AI Trading Engine
+# Quantioa — Open-Source Quantitative Research & Decision-Making Desk
+
+**Quantioa** is built to help traders and researchers with **quantitative market research, microstructure analysis, and structured trade decision-making**.
+
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Microservices-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
+![Lightweight Charts](https://img.shields.io/badge/TradingView-Lightweight%20Charts-2962FF?style=flat-square)
+![Spline 3D](https://img.shields.io/badge/Spline-3D%20WebGL-FF3E88?style=flat-square)
+![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent%20AI-7C3AED?style=flat-square)
+![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-Streaming-231F20?style=flat-square&logo=apachekafka&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![TimescaleDB](https://img.shields.io/badge/TimescaleDB-Time--Series-FDB515?style=flat-square)
+![Redis](https://img.shields.io/badge/Redis-Pub%2FSub%20%26%20Cache-DC382D?style=flat-square&logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose%20(17%20Services)-2496ED?style=flat-square&logo=docker&logoColor=white)
+![Hyperliquid](https://img.shields.io/badge/Hyperliquid-L1%20Perpetuals-10B981?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
+
+> [!WARNING]
+> **Current Execution Scope & Disclaimer (Not Financial Advice):**  
+> The automated live-capital execution variant of Quantioa is **not yet complete** and does **not** currently connect to real-time execution brokers for live money trading. Today, the platform operates exclusively in **Live Paper Trading** mode (using real Hyperliquid L1 market data with simulated paper fills). Because the **AI Advisor** and paper trading workflows model concrete trade setups, stop-losses, and take-profit targets for your portfolio, treat all signals as research and educational decision support — **not financial advice**.
 
 > [!IMPORTANT]  
 > **The Core Value Proposition**  
-> Quantioa is not a traditional algorithmic trading bot. It is a **Multi-Agent AI Swarm Engine** built on LangGraph. Before generating any trade, the system evaluates technical indicators, queries live macroeconomic sentiment via Perplexity Sonar Pro, tests hypotheses against an internal VPIN (Volume-Synchronized Probability of Informed Trading) model, and validates trades using a multi-node Gemini reasoning chain.
+> Quantioa is not a traditional black-box algorithmic bot. It is a **Multi-Agent AI & Microstructure Research Engine** built on LangGraph. Before proposing any setup, it combines real-time L2 order book imbalance (OBI), cumulative volume delta (CVD), absorption divergence, aggressive sweep detection, empirical 10-candle pathway forecasting, macroeconomic sentiment, and a 4-stage quantitative risk state machine.
 
-The Quantioa platform (Database, Redis, Kafka, Backend Microservices, and WebGL Frontend) is fully containerized with Docker.
+---
+
+## Live Trading Cockpit & UI Snapshots
+
+### 1. Landing Page - (`localhost:3000`)
+Interactive Spline 3D WebGL with platform overview and authentication entry (`/login`, `/register`).
+
+![Quantioa Homepage](docs/images/screenshot-2026-12-17-185036.png)
+
+### 2. Quant Trade Desk — Overview, Top 10 Markets & 10-Candle Forecasts
+Dashboard overview showing live Paper Equity, Session P&L, CPPI Safe Vault floor, Engine & Advisor state, Top 10 Hyperliquid perpetuals by 24h volume, and 10-candle pathway forecast cards for BTC, ETH, and SOL.
+
+![Quant Trade Desk Overview & Forecasts](docs/images/screenshot-2026-12-17-184432.png)
+
+### 3. Live Trading Terminal — 10-Candle Pathways, Trade/No-Trade Zones & Order Flow HUD
+Draggable 12-column terminal (`/dashboard/paper-trading`) powered by `lightweight-charts` with ~150 ms SSE price updates, 15–45 volume-adaptive 10-candle pathways (`>= 2.2R`), Trade / No-Trade / SL / TP overlays, OBI / CVD / Sweep HUD pills, 2-column Quote panel, and Open Positions with live `Trail / BE` status. Includes a top-right **`3D ON / 3D OFF`** toggle to switch between the Spline 3D background and a low-GPU magenta-red glass backdrop.
+
+![Live Trading Terminal Chart](docs/images/screenshot-2026-12-17-184000.png)
+
+### 4. Technical Indicators & Real-Time Volume Delta Sub-Pane
+Synchronized RSI(14), MACD, and per-candle net **Volume Delta** (`buy_vol - sell_vol`) histogram sub-pane alongside live Session Telemetry.
+
+![Volume Delta & Indicators](docs/images/screenshot-2026-12-17-184036.png)
+
+### 5. Order Flow (`10s` Window), L2 Execution Book, AI Advisor & CPPI Vault
+Real-time Hyperliquid L2 bid/ask depth with spread (`bps`), the `10s WINDOW` Order Flow widget (L2 OBI gauge, 5m Taker Buy/Sell split, CVD slopes, 1m delta spark-bars, and `<1s >3x` aggressive sweep alerts), AI Advisor confirm-before-trade controls (`YES — EXECUTE / NO — DISMISS`), and CPPI Vault / Quarter-Kelly risk telemetry.
+
+![Order Flow, L2 Book & AI Advisor](docs/images/screenshot-2026-12-17-184120.png)
+
+### 6. Multi-Asset Markets (BTC, ETH, SOL, PAXG Gold), Heatmap, News & Macro Sentiment
+Live Hyperliquid perpetuals table (including tokenized gold `PAXG/USDC:USDC`), 24h market heatmap, watchlist, geopolitical news feed, and multi-source Macro & Sentiment Engine.
+
+![Markets, Heatmap, News & Macro](docs/images/screenshot-2026-12-17-184148.png)
+
+### 7. Historical Scenario Demo — AI Portfolio Manager Backtest
+Interactive historical stress-test visualizer (e.g., *FTX Collapse & Cascade, Nov 2022*) with real-time equity curve, shielded CPPI vault floor, LangGraph PM console, and trade feed.
+
+![Historical Scenario Backtest](docs/images/screenshot-2026-12-17-184212.png)
+
+### 8. Broker Connections (UI Preview)
+Hyperliquid Mainnet & Testnet wallet management view (currently scoped to UI/research preview; live-capital order routing is not yet enabled).
+
+![Hyperliquid Broker Connections](docs/images/screenshot-2026-12-17-184237.png)
 
 ---
 
 ## Executive Performance Summary
 
-Quantioa has been stress-tested across four of the most extreme, structurally disparate market regimes in recent history (August 2025 Bull Rally, US-Iran War Crash, June 2022 Bear Market, and Nov 2024 US Elections).
+Quantioa originally targeted Indian equities (NIFTY50), but **NIFTY50 market-hours constraints, tick granularity, and data/broker limitations were not sufficient** for 24/7 microstructure and multi-agent research — prompting a full architectural pivot to **24/7 Crypto Perpetuals on Hyperliquid L1**.
 
-**Aggregate Institutional Metrics:**
+Quantioa has been stress-tested across four disparate market regimes (August 2025 Bull Rally, US-Iran War Crash, June 2022 Bear Market, and Nov 2024 US Elections):
 
 - **Best Annualized Pace (Compounded):** +63.0% (Aug 2025 Bull Run)
-- **Worst Annualized Pace (Compounded):** +4.4% (Mar 2026 Crash - Defensive posture)
+- **Worst Annualized Pace (Compounded):** +4.4% (Mar 2026 Crash — Defensive posture)
 - **Average Annualized Pace:** ~24.4%
 - **Average Drawdown Across Macro Shocks:** 0.289%
-- **Best Annualized Sharpe Ratio:** ∞ (Infinite) _(The system generated a 0.00% drawdown and monotonic equity curve during the August 2025 bull run, resulting in zero downside volatility)._
-- **Worst Win Rate with Positive Yield:** 39.0% _(During the 11% market crash in March 2026, the system restricted capital and executed surgical short setups, achieving a net positive profit despite severe market trauma)._
+- **Best Annualized Sharpe Ratio:** ∞ _(0.00% drawdown and monotonic equity curve during the August 2025 bull run). (ps. take this with a grain of salt, read the TestResults to understand the figures.)
+- **Worst Win Rate with Positive Yield:** 39.0% _(During the 11% market crash in March 2026, the system restricted capital and executed surgical short setups for a net positive yield)._
 
 ---
 
-## Quick Start & Investor Demo Guide
+## Installation & Quick Start
 
-### 1. Bootstrapping the Full Cluster
+### Prerequisites
+- **Docker** & **Docker Compose** (v2+)
+- **8 GB+ RAM** allocated to Docker (minimum 6 GB — the full 17-container stack including Kafka, Zookeeper, TimescaleDB, PostgreSQL, Redis, LLM Router, and Next.js uses ~2.8 GiB idle and peaks higher under load)
+- At least one LLM provider API key (e.g., Google Gemini and/or OpenRouter)
 
-This command launches PostgreSQL, Kafka, Redis, the Python FastAPI trading engine, and the Next.js visualizer automatically via Docker.
-
-```bash
-cd <path/to/quantioa>
-
-#Build the master container
-sudo docker compose up -d
-```
-
-### 2. The Front-End Trading Cockpit (Visual Demo)
-
-Once the services map successfully, open your browser to **[http://localhost:3000](http://localhost:3000)**.
-To access the live streaming backtest visualizer: Register/Login -> Navigate to **Live AI Demo** -> Click **▶ Start Live AI Simulation**.
-
-**Key Visual Setpieces to Demonstrate to VCs:**
-
-1. **The 3D Spline Interactive Environment:** Land on the dashboard and pan around the interactive WebGL elements. This subconsciously projects a premium, "state-of-the-art" feel compared to legacy trading terminals.
-2. **AI Reasoning Tooltips:** In the Backtest visualizer, click on a specific trade entry. Show the investors the actual **Chain-of-Thought (CoT)** paragraph generated by the LLM. This demystifies the AI and proves it is evaluating structured market data.
-3. **The Sentiment Matrix:** Show the real-time integrations with Perplexity AI, proving that the dashboard caches live macroeconomic data to filter out "fat-tail" market events before placing trades.
-
----
-
-## The Quantitative Engine (Terminal Backtesting)
-
-_Use these terminal commands to demonstrate that Quantioa prioritizes rigorous quantitative risk management over black-box AI._
-
-### A. End-to-End Synthetic Backtest (Stress Testing)
-
-Simulates a highly volatile 1,000-candle Geometric Brownian Motion (GBM) environment. Proves the AI can handle extreme synthetic deviations without blowing up the portfolio.
+### 1. Clone & Configure Environment
 
 ```bash
-uv run python scripts/e2e_backtest.py
+git clone <your-repo-url>
+cd Quantioa
+
+# Core environment variables (DB passwords, JWT secret, broker settings)
+cp .env.example .env
+
+# LLM Router secrets (gitignored — never commit this file)
+cp .env.llm-router.example .env.llm-router.local
+
+# Multi-provider LLM routing manifest (gitignored)
+cp config/llm-router.example.yaml config/llm-router.yaml
 ```
 
-_Point out the Quantitative Metrics Scorecard (Kelly Criterion sizing, ATR dynamic volatility caps, Calmar Ratio)._
+Edit `.env.llm-router.local` and add your API key(s):
+```env
+GEMINI_API_KEY=your_gemini_key_here
+OPENROUTER_API_KEY=your_openrouter_key_here
+```
 
-### B. NIFTY50 Historical Backtest (Requires Upstox Data)
+### 2. Bootstrapping the Full Cluster
 
-Proves the AI successfully adapts from synthetic data to live Indian Equities.
+Launches PostgreSQL, TimescaleDB, Kafka, Zookeeper, Redis, all Python FastAPI microservices, and the Next.js terminal:
 
 ```bash
-# 1. Fetch live historical ticks from Upstox
-export UPSTOX_ACCESS_TOKEN="your_jwt_here"
-uv run python scripts/fetch_upstox_history.py \
-  --instrument "NSE_EQ|INE848E01016" \
-  --start 2024-01-01 --end 2024-01-07 --interval 3
-
-# 2. Run the NIFTY50 historical backtest
-uv run python scripts/nifty50_backtest.py
+docker compose up -d --build
 ```
 
----
+Verify all services are healthy:
+```bash
+docker compose ps
+```
 
-## Investor Q&A Talking Points
+### 3. Open the Live Trading Terminal
 
-- **"What happens during a flash crash?"**
-  _Response:_ Quantioa employs a **VPIN (Volume-Synchronized Probability of Informed Trading)** algorithm. If toxic flow is detected (e.g., `VPIN_TOXICITY_THRESHOLD=0.7`), the Swarm Gatekeeper automatically restricts the AI agents from buying the dip, overriding any AI optimism.
-- **"What if the LLM hallucinates a trade?"**
-  _Response:_ We utilize a 5-node LangGraph validation pipeline. A trade proposal is generated by a Worker Agent, scrubbed against cached Perplexity macroeconomic sentiment, and finally audited by a separate Portfolio Manager (PM) Agent. If confidence drops below `0.60`, execution is halted.
-- **"Is the system dependent on OpenAI?"**
-  _Response:_ No. We utilize an internal LLM Router with a Redis-backed lease queue, making us model-agnostic and highly resilient. We can seamlessly route traffic from direct Gemini 3.1 Flash to OpenRouter fallback models, instantly routing around 429 rate limits without any manual intervention.
+1. Open **[http://localhost:3000](http://localhost:3000)** in your browser.
+2. Register an account at `/register` (or log in at `/login`).
+3. Open **Live Paper Trading** (`/dashboard/paper-trading`) to explore the 10-candle prediction chart, live Order Flow widget, and AI Advisor confirmation workflow.
+4. *(Optional)* Run `docker compose logs -f trading-engine` to inspect live ticks, orderflow events, forecasts, and exits.
 
 ---
 
 ## Technical Operations & Troubleshooting
 
 **Helpful Daily Commands:**
-
-- `sudo docker compose logs -f <service_name>` (View live logs)
-- `sudo docker compose restart <service_name>` (Restart after code change)
-- `sudo docker compose up -d --build <service_name>` (Rebuild container)
+- `docker compose logs -f <service_name>` — View live service logs
+- `docker compose restart <service_name>` — Restart a service after config changes
+- `docker compose up -d --build <service_name>` — Rebuild and restart a container
 
 ### Common Issues
 
-**1. "Zero Executions" or Invisible Profits in UI Demo**
-If the simulation completes instantly with 0 executions, or profits appear microscopic (0.01%), the backend's timezone filtering or lot-sizing engine is misaligned. You **MUST rebuild** the backend to apply recent sizing patches:
+**1. Kafka fails to start (`InconsistentClusterIdException`)**  
+If Kafka's persisted volume retains a stale cluster ID from a previous Zookeeper session (common on fresh restarts or interrupted setups), reset the Kafka/Zookeeper volumes:
 
 ```bash
-sudo docker compose up -d --build backtest-service api-gateway
+docker compose down
+docker volume rm quantioa_kafka_data quantioa_zookeeper_data
+docker compose up -d
 ```
 
-**2. Next.js Frontend Crash (`os error 13` / Turbopack)**
-When running `npm run dev` directly on an external HDD, Turbopack fails due to OS permission cache errors. **Resolution:** Always use Docker, which operates as root inside the container and bypasses host permission restrictions:
+**2. Python / `aiokafka` / `ModuleNotFoundError` on Host**  
+All microservices and `aiokafka` dependencies are pre-installed inside the Docker images. If you run tests locally outside Docker, use the project virtualenv (`.venv/bin/pytest`). For running the full stack, let Docker manage all service dependencies via `docker compose up -d --build`.
+
+**3. Next.js Frontend Build/Cache Permission Errors (`os error 13`)**  
+Running `npm run dev` directly on external drives can trigger Turbopack permission errors. Always run the frontend via Docker:
 
 ```bash
-sudo docker compose up -d --build frontend
+docker compose up -d --build frontend
 ```
 
-**3. Kafka fails to start (`InconsistentClusterIdException`)**
-Kafka's volume has a stale cluster ID from a previous Zookeeper session.
+**4. Managing AI Keys (The LLM Router)**  
+Quantioa uses a centralized LLM Router (`http://localhost:8009`) to manage API keys and 429 rate limits dynamically:
+1. Add your secret to `.env.llm-router.local`.
+2. Reference the env var in `config/llm-router.yaml` under `api_key_env`.
+3. Hot-reload without downtime:
+   ```bash
+   curl -X POST -H "Authorization: Bearer dev-router-token" http://localhost:8009/reload
+   ```
 
-```bash
-sudo docker compose down
-sudo docker volume rm quantioa_kafka_data quantioa_zookeeper_data
-sudo docker compose up -d
-```
+---
 
-**4. Python Virtual Environment (`ModuleNotFoundError`)**
-If `uv run` fails due to moved paths, let Docker handle dependencies through the unified network rather than fixing local environments:
+## Contributing & License
 
-```bash
-sudo docker compose up -d --build backtest-service api-gateway
-```
-
-**5. Managing AI Keys (The LLM Router)**
-Quantioa uses a centralized LLM Router to handle API keys and 429 rate limits dynamically. Services never hold keys directly.
-
-To add or update AI keys:
-1. **Add the secret** to `.env.llm-router.local` (this file is gitignored).
-   `NEW_PROVIDER_API_KEY=sk-...`
-2. **Add a deployment** to `config/llm-router.example.yaml` referencing `NEW_PROVIDER_API_KEY` under `api_key_env`.
-3. **Hot-reload** the router without downtime:
-   `curl -X POST -H "Authorization: Bearer dev-router-token" http://localhost:8009/reload`
+- Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- Licensed under the [MIT License](LICENSE).

@@ -19,6 +19,10 @@ export default function ExecutionBookWidget({ onClose }) {
   const asks = book?.asks || [];
   const maxBid = Math.max(1, ...bids.map((b) => b.size || 0));
   const maxAsk = Math.max(1, ...asks.map((a) => a.size || 0));
+  const bestBid = bids[0]?.price;
+  const bestAsk = asks[0]?.price;
+  const midPx = bestBid && bestAsk ? (bestBid + bestAsk) / 2 : null;
+  const spreadBps = midPx ? (((bestAsk - bestBid) / midPx) * 10000) : null;
 
   const submit = async () => {
     if (!amount || amount <= 0) return;
@@ -31,7 +35,12 @@ export default function ExecutionBookWidget({ onClose }) {
   };
 
   return (
-    <WidgetFrame title={`Book & Execution · ${baseAsset(selectedSymbol)}`} icon={BarChart3} badge="L2 DEPTH" onClose={onClose}>
+    <WidgetFrame
+      title={`Book & Execution · ${baseAsset(selectedSymbol)}`}
+      icon={BarChart3}
+      badge={spreadBps != null ? `SPREAD ${fmtNum(spreadBps, 2)} bps` : "L2 DEPTH"}
+      onClose={onClose}
+    >
       <div className={styles.bookWrap}>
         <div className={styles.bookGrid}>
           <div className={styles.bookCol}>

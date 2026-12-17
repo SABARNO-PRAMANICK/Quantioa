@@ -24,8 +24,21 @@ export function TerminalProvider({ children }) {
   const [sentimentBySymbol, setSentimentBySymbol] = useState({});
   const [news, setNews] = useState(null);
   const [markets, setMarkets] = useState(null);
+  const [topMarkets, setTopMarkets] = useState([]);
   const [message, setMessage] = useState(null);
   const messageTimer = useRef(null);
+
+  // Sync selectedSymbol from ?symbol= on client hydration & URL changes
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncFromUrl = () => {
+      const q = new URLSearchParams(window.location.search).get("symbol");
+      if (q) setSelectedSymbol(q);
+    };
+    syncFromUrl();
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, []);
 
   const telemetry = streamed;
 
@@ -63,11 +76,12 @@ export function TerminalProvider({ children }) {
     }
   }, []);
 
-  // ── Live 24h market stats (change / funding / OI) ───────────────────────
+  // ── Live 24h market stats (change / funding / OI + Top 10 by volume) ────
   const loadMarkets = useCallback(async () => {
     try {
       const data = await api.get("/trading/telemetry/markets");
       setMarkets(data?.markets || null);
+      if (Array.isArray(data?.top_10)) setTopMarkets(data.top_10);
     } catch {
       setMarkets(null);
     }
@@ -81,7 +95,7 @@ export function TerminalProvider({ children }) {
     }, 0);
     const s = setInterval(loadSentiment, 30000);
     const n = setInterval(loadNews, 60000);
-    const m = setInterval(loadMarkets, 10000);
+    const m = setInterval(loadMarkets, 3000);
     return () => {
       clearTimeout(kick);
       clearInterval(s);
@@ -169,10 +183,71 @@ export function TerminalProvider({ children }) {
         return null;
       }
     },
+
+    setAdvisorMode: async (mode) => {
+      try {
+        const res = await api.post("/trading/telemetry/advisor/mode", { mode });
+        notify(
+          "success",
+          res?.mode === "ADVISOR"
+            ? "AI Advisor Mode ON — no trades placed until you confirm YES"
+            : "Auto Execution Mode ON — strategy signals execute automatically"
+        );
+        return res;
+      } catch (err) {
+        notify("error", `Failed to switch mode: ${err.message}`);
+        return null;
+      }
+    },
+
+    requestAdvisorProposal: async (symbol, interval = "1m", notional_usd = 2500) => {
+      try {
+        const res = await api.post("/trading/telemetry/advisor/propose", {
+          symbol,
+          interval,
+          notional_usd: Number(notional_usd),
+        });
+        notify("success", `AI Advisor prepared ${res?.proposal?.direction || ""} trade plan for ${baseAsset(symbol)} — awaiting your YES`);
+        return res;
+      } catch (err) {
+        notify("error", `Advisor proposal failed: ${err.message}`);
+        return null;
+      }
+    },
+
+    confirmAdvisorProposal: async (proposal_id, approved) => {
+      try {
+        const res = await api.post("/trading/telemetry/advisor/confirm", {
+          proposal_id,
+          approved: Boolean(approved),
+        });
+        if (approved) {
+          notify(
+            "success",
+            `Confirmed & executed ${res?.proposal?.side} ${baseAsset(res?.proposal?.symbol)} @ $${Number(res?.filled_price || 0).toFixed(2)}`
+          );
+        } else {
+          notify("success", "Advisor proposal dismissed — no trade placed.");
+        }
+        return res;
+      } catch (err) {
+        notify("error", `Confirmation failed: ${err.message}`);
+        return null;
+      }
+    },
   }), [loadSentiment, loadNews, loadMarkets, notify]);
 
+  const availableSymbols = useMemo(() => {
+    const set = new Set([...SYMBOLS, "PAXG/USDC:USDC"]);
+    if (selectedSymbol) set.add(selectedSymbol);
+    for (const m of topMarkets) {
+      if (m?.symbol) set.add(m.symbol);
+    }
+    return Array.from(set);
+  }, [selectedSymbol, topMarkets]);
+
   const value = useMemo(() => ({
-    symbols: SYMBOLS,
+    symbols: availableSymbols,
     telemetry,
     connected,
     transport,
@@ -181,11 +256,12 @@ export function TerminalProvider({ children }) {
     sentimentBySymbol,
     news,
     markets,
+    topMarkets,
     actions,
     message,
     notify,
   }), [
-    telemetry, connected, transport, selectedSymbol, sentimentBySymbol, news, markets, actions, message, notify,
+    availableSymbols, telemetry, connected, transport, selectedSymbol, sentimentBySymbol, news, markets, topMarkets, actions, message, notify,
   ]);
 
   return <TerminalContext.Provider value={value}>{children}</TerminalContext.Provider>;
