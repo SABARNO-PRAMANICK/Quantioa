@@ -125,16 +125,6 @@ export default function Home() {
           Quantioa
         </motion.h1>
 
-        <motion.p 
-          className={styles.heroSubtitle}
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 1, delay: 0.6, ease: "easeOut" }}
-        >
-          Systematic quantitative trading infrastructure.
-          Engineered for precision. Driven by logic. Defined by rigorous risk control.
-        </motion.p>
-
         <motion.div 
           className={styles.heroCursor} 
           initial={{ opacity: 0 }}

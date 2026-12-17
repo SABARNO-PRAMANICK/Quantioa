@@ -2,16 +2,17 @@
 
 import { Star } from "lucide-react";
 import WidgetFrame from "../WidgetFrame";
-import { useTerminal, SYMBOLS, baseAsset } from "../TerminalProviders";
+import { useTerminal, baseAsset } from "../TerminalProviders";
 import styles from "../terminal.module.css";
 import { priceOf, marketOf, readerSentiment, newsSentiment, fmtUsd, fmtNum, signed } from "../helpers";
 
 export default function WatchlistWidget({ onClose }) {
-  const { telemetry, sentimentBySymbol, news, markets, selectedSymbol, setSelectedSymbol } = useTerminal();
+  const { telemetry, sentimentBySymbol, news, markets, symbols, selectedSymbol, setSelectedSymbol } = useTerminal();
+  const rows = symbols?.length ? symbols : ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC", "PAXG/USDC:USDC"];
 
   return (
-    <WidgetFrame title="Watchlist" icon={Star} badge={`${SYMBOLS.length}`} onClose={onClose}>
-      {SYMBOLS.map((sym) => {
+    <WidgetFrame title="Watchlist" icon={Star} badge={`${rows.length}`} onClose={onClose}>
+      {rows.map((sym) => {
         const mkt = marketOf(markets, sym);
         const chg = mkt?.change_24h_pct ?? null;
         const sent = readerSentiment(sentimentBySymbol, sym) || newsSentiment(news, sym);

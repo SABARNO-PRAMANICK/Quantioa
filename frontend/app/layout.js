@@ -1,26 +1,4 @@
-import { Inter, Silkscreen, Space_Mono } from "next/font/google";
 import "./globals.css";
-
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  display: "swap",
-  variable: "--font-inter",
-});
-
-const silkscreen = Silkscreen({
-  subsets: ["latin"],
-  weight: ["400", "700"],
-  display: "swap",
-  variable: "--font-pixel",
-});
-
-const spaceMono = Space_Mono({
-  subsets: ["latin"],
-  weight: ["400", "700"],
-  display: "swap",
-  variable: "--font-mono",
-});
 
 export const metadata = {
   title: "Quantioa — AI-Powered Trading Platform",
@@ -50,8 +28,18 @@ export default function RootLayout({ children }) {
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${silkscreen.variable} ${spaceMono.variable}`}
+      style={{
+        "--font-inter": "'Inter', system-ui, sans-serif",
+        "--font-pixel": "'Silkscreen', monospace",
+        "--font-mono": "'Space Mono', monospace",
+      }}
     >
+      <head>
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Silkscreen:wght@400;700&family=Space+Mono:wght@400;700&display=swap"
+        />
+      </head>
       <body>
         <AuthProvider>
           <SharedSplineProvider>
