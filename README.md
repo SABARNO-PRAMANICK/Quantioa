@@ -75,12 +75,19 @@ Hyperliquid Mainnet & Testnet wallet management view (currently scoped to UI/res
 
 Quantioa originally targeted Indian equities (NIFTY50), but **NIFTY50 market-hours constraints, tick granularity, and data/broker limitations were not sufficient** for 24/7 microstructure and multi-agent research — prompting a full architectural pivot to **24/7 Crypto Perpetuals on Hyperliquid L1**.
 
-### Crypto Perpetuals (Current Architecture — Hyperliquid L1)
-The crypto-native engine has been validated against extreme historical crypto regimes and live 24/7 Hyperliquid L1 market feeds:
+### Crypto Perpetuals Benchmarks (Hyperliquid L1)
+Validated on 1-minute Hyperliquid L1 BTC/USDC perpetual data across two extreme crypto regimes:
 
-- **FTX Collapse & Contagion Cascade (Nov 2022):** Tested systemic bank-run & liquidation cascade handling with Z-Score anomaly detection (`AZTE`), CPPI safe-vault floor preservation (`85%` shielded floor), and defensive short-bias / exposure throttling.
-- **BTC ETF Approval Bull Rally (Oct 2023 – Jan 2024):** Validated multi-agent trend capture, Quarter-Kelly volatility-adjusted sizing, and monotonic Chandelier trailing stops during sustained institutional momentum.
-- **Live 24/7 Microstructure & Risk Engine:** Real-time L2 OBI, 1m/5m/15m CVD, absorption divergence, `<1s >3x` aggressive sweep detection, 10-candle `>= 2.2R` pathway forecasts, fee-cleared breakeven locks (`+0.25%` MFE), `20m` sideways stagnation time-stops, and per-currency leverage caps (`BTC 3.0x`, `ETH/PAXG 2.0x`, `SOL 1.5x`).
+- **FTX Liquidity Crisis & Contagion Cascade (Nov 2–11, 2022 · 14,400 1m ticks):**
+  - **Net Return on Capital:** `+2.716%` (`$102,716.00` final equity vs. `-25.40%` BTC benchmark — **`+28.1%` relative alpha**)
+  - **Max Portfolio Drawdown:** `2.948%` | **Win Rate:** `60.0%` (`6W / 4L`, 10 trades) | **Profit Factor:** `2.18x`
+  - **Annualized Sharpe (Extrapolated):** `4.32` (Trade-Based: `0.23`) | **Calmar Ratio:** `33.63`
+  - **Shielded Vault Floor:** `$87,409.00` (`+$2,409.00` swept to protected vault)
+- **BTC Spot ETF Approval Bull Rally (Oct 1, 2023 – Jan 12, 2024 · 149,000 1m ticks):**
+  - **Net Return on Capital:** `+19.24%` (`$119,240.00` final equity; peak `$128,488.63` / `+28.49%`; `+18.75%` net live capital after fees & funding)
+  - **Max Portfolio Drawdown:** `7.843%` | **Win Rate:** `52.78%` (`19W / 17L`, 36 trades) | **Profit Factor:** `1.92x` | **Payoff Ratio:** `1.72x`
+  - **Annualized Sharpe (Extrapolated):** `5.12`
+  - **Shielded Vault Floor:** `$102,691.00` (`+$17,691.00` permanently swept to protected vault)
 
 ### Legacy NIFTY50 Equities Benchmarks (Pre-Pivot Data)
 Prior to the crypto pivot, the core risk & AI reasoning engine was stress-tested across four disparate NIFTY50 market regimes (August 2025 Bull Rally, US-Iran War Crash, June 2022 Bear Market, and Nov 2024 US Elections):
@@ -142,6 +149,7 @@ docker compose ps
 2. Register an account at `/register` (or log in at `/login`).
 3. Open **Live Paper Trading** (`/dashboard/paper-trading`) to explore the 10-candle prediction chart, live Order Flow widget, and AI Advisor confirmation workflow.
 4. *(Optional)* Run `docker compose logs -f trading-engine` to inspect live ticks, orderflow events, forecasts, and exits.
+5. **Live Paper Trading vs. Historical Backtests:** Historical scenario backtests (above) and the **24/7 Live Paper Trading Engine** are separate pipelines. We are actively building out the live paper-trading engine with real-time Hyperliquid L1 order flow (L2 OBI, CVD, absorption divergence, sweeps), 10-candle `>= 2.2R` forecasts, fee-cleared breakeven locks, Chandelier trailing stops, and per-currency volatility-adjusted leverage.
 
 ---
 
