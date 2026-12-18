@@ -75,7 +75,15 @@ Hyperliquid Mainnet & Testnet wallet management view (currently scoped to UI/res
 
 Quantioa originally targeted Indian equities (NIFTY50), but **NIFTY50 market-hours constraints, tick granularity, and data/broker limitations were not sufficient** for 24/7 microstructure and multi-agent research — prompting a full architectural pivot to **24/7 Crypto Perpetuals on Hyperliquid L1**.
 
-Quantioa has been stress-tested across four disparate market regimes (August 2025 Bull Rally, US-Iran War Crash, June 2022 Bear Market, and Nov 2024 US Elections):
+### Crypto Perpetuals (Current Architecture — Hyperliquid L1)
+The crypto-native engine has been validated against extreme historical crypto regimes and live 24/7 Hyperliquid L1 market feeds:
+
+- **FTX Collapse & Contagion Cascade (Nov 2022):** Tested systemic bank-run & liquidation cascade handling with Z-Score anomaly detection (`AZTE`), CPPI safe-vault floor preservation (`85%` shielded floor), and defensive short-bias / exposure throttling.
+- **BTC ETF Approval Bull Rally (Oct 2023 – Jan 2024):** Validated multi-agent trend capture, Quarter-Kelly volatility-adjusted sizing, and monotonic Chandelier trailing stops during sustained institutional momentum.
+- **Live 24/7 Microstructure & Risk Engine:** Real-time L2 OBI, 1m/5m/15m CVD, absorption divergence, `<1s >3x` aggressive sweep detection, 10-candle `>= 2.2R` pathway forecasts, fee-cleared breakeven locks (`+0.25%` MFE), `20m` sideways stagnation time-stops, and per-currency leverage caps (`BTC 3.0x`, `ETH/PAXG 2.0x`, `SOL 1.5x`).
+
+### Legacy NIFTY50 Equities Benchmarks (Pre-Pivot Data)
+Prior to the crypto pivot, the core risk & AI reasoning engine was stress-tested across four disparate NIFTY50 market regimes (August 2025 Bull Rally, US-Iran War Crash, June 2022 Bear Market, and Nov 2024 US Elections):
 
 - **Best Annualized Pace (Compounded):** +63.0% (Aug 2025 Bull Run)
 - **Worst Annualized Pace (Compounded):** +4.4% (Mar 2026 Crash — Defensive posture)

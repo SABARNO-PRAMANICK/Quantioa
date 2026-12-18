@@ -22,8 +22,9 @@ tokens/
 secrets/
 
 # ─── Internal / Confidential Documents ─────────────────────────────────────
-# PRD, specs, research — not for public repos
-docs/
+# PRD, specs, research — not for public repos (keep README screenshots in docs/images)
+docs/*
+!docs/images/
 
 # ─── Python ─────────────────────────────────────────────────────────────────
 __pycache__/
