@@ -11,9 +11,15 @@ Handles:
 from fastapi import FastAPI
 from contextlib import asynccontextmanager, suppress
 import asyncio
+import json
 import os
 import time
 import logging
+
+try:
+    import redis.asyncio as aioredis
+except Exception:  # pragma: no cover
+    aioredis = None
 
 from quantioa.broker.crypto_adapter import CryptoAdapter
 from quantioa.services.data.kafka_producer import MarketDataPublisher
@@ -29,6 +35,47 @@ ws_client: WebSocketStreamer | None = None
 fast_path_guard: FastPathRiskGuard | None = None
 streamer_task: asyncio.Task | None = None
 streamer_watchdog_task: asyncio.Task | None = None
+subscription_listener_task: asyncio.Task | None = None
+
+
+async def _listen_market_subscriptions(ws: "WebSocketStreamer") -> None:
+    """Listen to Redis Pub/Sub `market:subscribe` for on-demand L2/trade symbols."""
+    if aioredis is None:
+        return
+    redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0")
+    while True:
+        client = None
+        pubsub = None
+        try:
+            client = aioredis.from_url(redis_url, decode_responses=True)
+            pubsub = client.pubsub()
+            await pubsub.subscribe("market:subscribe")
+            logger.info("Subscribed to Redis channel market:subscribe for dynamic symbols")
+            async for message in pubsub.listen():
+                if message.get("type") != "message":
+                    continue
+                raw = message.get("data")
+                sym = None
+                if isinstance(raw, str):
+                    try:
+                        parsed = json.loads(raw)
+                        sym = parsed.get("symbol") if isinstance(parsed, dict) else str(parsed)
+                    except Exception:
+                        sym = raw.strip()
+                if sym:
+                    ws.subscribe_symbol(sym)
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.debug("Redis market:subscribe listener reconnecting: %s", exc)
+            await asyncio.sleep(5.0)
+        finally:
+            if pubsub is not None:
+                with suppress(Exception):
+                    await pubsub.close()
+            if client is not None:
+                with suppress(Exception):
+                    await client.aclose()
 
 
 async def _streamer_watchdog(ws: "WebSocketStreamer") -> None:
@@ -121,7 +168,7 @@ async def process_incoming_trade(trade):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global market_publisher, ws_client, fast_path_guard
-    global streamer_task, streamer_watchdog_task
+    global streamer_task, streamer_watchdog_task, subscription_listener_task
     
     # 1. Start Kafka Publisher
     market_publisher = MarketDataPublisher(topic="market_data")
@@ -131,12 +178,18 @@ async def lifespan(app: FastAPI):
     fast_path_guard = FastPathRiskGuard()
 
     # 3. Start WebSocket Client (crypto adapter + streamer)
-    logger.info("Data service will stream: %s", list(CRYPTO_PERP_ASSETS.keys())[:10])
+    initial_symbols = list(CRYPTO_PERP_ASSETS.keys())[:10]
+    logger.info("Data service will stream allMids + L2/trades for: %s", initial_symbols)
     
     adapter = CryptoAdapter(user_id="data-service-default")
     await adapter.connect()
     
-    ws_client = WebSocketStreamer(adapter, symbols=list(CRYPTO_PERP_ASSETS.keys()))
+    ws_client = WebSocketStreamer(
+        adapter,
+        symbols=initial_symbols,
+        max_active_symbols=20,
+        all_mids=True,
+    )
     ws_client.register_callback(process_incoming_tick)
     ws_client.register_order_book_callback(process_incoming_order_book)
     ws_client.register_trade_callback(process_incoming_trade)
@@ -145,9 +198,14 @@ async def lifespan(app: FastAPI):
     # tasks can be garbage-collected mid-flight (silent feed death).
     streamer_task = asyncio.create_task(ws_client.start())
     streamer_watchdog_task = asyncio.create_task(_streamer_watchdog(ws_client))
+    subscription_listener_task = asyncio.create_task(_listen_market_subscriptions(ws_client))
 
     yield
 
+    if subscription_listener_task and not subscription_listener_task.done():
+        subscription_listener_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await subscription_listener_task
     if streamer_watchdog_task and not streamer_watchdog_task.done():
         streamer_watchdog_task.cancel()
         with suppress(asyncio.CancelledError):
@@ -179,4 +237,17 @@ async def get_ohlcv(symbol: str, interval: str = "1D", limit: int = 100):
 @app.get("/stream/{symbol:path}")
 async def stream_info(symbol: str):
     """Get streaming connection info for a symbol."""
-    return {"symbol": symbol, "message": "WebSocket streaming — to be implemented"}
+    return {
+        "symbol": symbol,
+        "active_symbols": ws_client._symbols if ws_client else [],
+        "all_mids": bool(ws_client and ws_client._all_mids),
+    }
+
+
+@app.post("/subscribe/{symbol:path}")
+async def subscribe_symbol(symbol: str):
+    """Dynamically subscribe to L2 order book and public trades for a symbol."""
+    if ws_client is None:
+        return {"status": "offline", "symbol": symbol}
+    active = ws_client.subscribe_symbol(symbol)
+    return {"status": "subscribed", "symbol": symbol, "active_symbols": active}

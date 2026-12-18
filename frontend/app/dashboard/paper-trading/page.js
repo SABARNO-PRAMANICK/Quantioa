@@ -19,8 +19,8 @@ import ControlBar from "../../../components/terminal/ControlBar";
 import { WIDGETS, DEFAULT_LAYOUT, DEFAULT_ENABLED, widgetById } from "../../../components/terminal/widgetRegistry";
 import styles from "../../../components/terminal/terminal.module.css";
 
-const LAYOUT_KEY = "terminal:paper-trading:layout:v3";
-const ENABLED_KEY = "terminal:paper-trading:enabled:v3";
+const LAYOUT_KEY = "terminal:paper-trading:layout:v5";
+const ENABLED_KEY = "terminal:paper-trading:enabled:v5";
 
 const CITIES = [
   { code: "NY", tz: "America/New_York" },
@@ -43,7 +43,7 @@ function useClock() {
 }
 
 function StatusStrip() {
-  const { connected, transport, telemetry, selectedSymbol, setSelectedSymbol, actions } = useTerminal();
+  const { connected, transport, telemetry, symbols, selectedSymbol, setSelectedSymbol, actions } = useTerminal();
   const now = useClock();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -52,7 +52,7 @@ function StatusStrip() {
   const lastTick = (telemetry?.incoming_data?.recent_ticks || []).find(
     (t) => t.symbol === selectedSymbol
   );
-  const matches = SYMBOLS.filter((s) =>
+  const matches = (symbols || SYMBOLS).filter((s) =>
     baseAsset(s).toLowerCase().includes(query.trim().toLowerCase())
   );
 

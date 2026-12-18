@@ -421,7 +421,8 @@
   flex: 1;
   min-height: 0;
   padding: 10px;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .widgetBodyFlush {
   padding: 0;

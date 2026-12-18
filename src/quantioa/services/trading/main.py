@@ -26,6 +26,10 @@ from fastapi.responses import StreamingResponse
 from quantioa.config import settings
 from quantioa.engine.advisory import AdvisoryCache, AdvisoryState, DegradationLevel
 from quantioa.engine.advisory_supervisor import AIAdvisorySupervisor
+from quantioa.engine.advisor_mode import AdvisorManager, AdvisorProposal, ExecutionMode
+from quantioa.engine.live_risk import LivePositionTracker, compute_volatility_sized_notional
+from quantioa.engine.orderflow import OrderFlowTracker
+from quantioa.engine.pathway_forecaster import PathwayForecaster
 from quantioa.engine.swarm_orchestrator import SwarmOrchestrator
 from quantioa.engine.strategy import AITradingStrategy
 from quantioa.engine import trend_core
@@ -36,6 +40,7 @@ from quantioa.services.sentiment.cache import SentimentCache
 from quantioa.broker.crypto_adapter import CryptoAdapter
 from quantioa.broker.paper_adapter import PaperTradingAdapter
 from quantioa.portfolio.manager import PortfolioManager
+from quantioa.portfolio.universe import CRYPTO_PERP_ASSETS
 from quantioa.risk.vault_engine import TwoTierVaultEngine, TradeOutcome
 from quantioa.risk.inactivity_gate import InactivityGate, GateStatus
 from quantioa.engine.shadow_tracker import CalibrationReport
@@ -66,6 +71,14 @@ portfolio_manager: PortfolioManager = PortfolioManager()
 advisory_cache: AdvisoryCache = AdvisoryCache()
 advisory_supervisor: AIAdvisorySupervisor | None = None
 _trading_redis_client = None
+pathway_forecaster: PathwayForecaster = PathwayForecaster(
+    refresh_seconds=int(os.environ.get("FORECAST_REFRESH_SECONDS", "720"))
+)
+advisor_manager: AdvisorManager = AdvisorManager(
+    initial_mode=ExecutionMode(os.environ.get("EXECUTION_MODE", "ADVISOR").upper())
+)
+orderflow_tracker: OrderFlowTracker = OrderFlowTracker()
+live_position_tracker: LivePositionTracker = LivePositionTracker()
 
 # Phase 4 Two-Tier Vault Engine & Inactivity Gate
 vault_engine: TwoTierVaultEngine = TwoTierVaultEngine(
@@ -124,8 +137,43 @@ SYMBOL_TICK_HISTORY_MAXLEN = 1200
 _minute_bars: dict[str, dict] = {}
 _minute_volume: dict[str, tuple[int, float]] = {}
 
-# Tracked perpetual symbols (dashboard universe)
+# Tracked perpetual symbols (dashboard universe) + on-demand LRU symbols (cap 20)
 TRACKED_SYMBOLS = ["BTC/USDC:USDC", "ETH/USDC:USDC", "SOL/USDC:USDC"]
+_ACTIVE_SYMBOLS_CAP = 20
+_active_subscribed_symbols: dict[str, float] = {s: 0.0 for s in TRACKED_SYMBOLS}
+
+
+def _get_stream_symbols() -> list[str]:
+    return list(dict.fromkeys([*TRACKED_SYMBOLS, *_active_subscribed_symbols.keys()]))
+
+
+async def _ensure_symbol_subscribed(symbol: str) -> None:
+    """Register a symbol for live streaming and notify data-service via Redis Pub/Sub."""
+    if not symbol or not symbol.endswith("/USDC:USDC"):
+        return
+    now = time.time()
+    is_new = symbol not in _active_subscribed_symbols
+    _active_subscribed_symbols[symbol] = now
+
+    # LRU evict oldest non-core symbol if above cap
+    while len(_active_subscribed_symbols) > _ACTIVE_SYMBOLS_CAP:
+        candidates = [s for s in _active_subscribed_symbols if s not in TRACKED_SYMBOLS]
+        if not candidates:
+            break
+        oldest = min(candidates, key=lambda s: _active_subscribed_symbols[s])
+        _active_subscribed_symbols.pop(oldest, None)
+
+    if is_new and symbol not in TRACKED_SYMBOLS:
+        try:
+            import redis.asyncio as aioredis
+            redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0")
+            client = aioredis.from_url(redis_url, decode_responses=True)
+            try:
+                await client.publish("market:subscribe", json.dumps({"symbol": symbol}))
+            finally:
+                await client.aclose()
+        except Exception as exc:
+            logger.debug("Redis market:subscribe publish skipped for %s: %s", symbol, exc)
 
 # Short-lived in-process cache for the aggregated news feed widget
 _news_cache: dict[str, object] = {"ts": 0.0, "payload": None}
@@ -202,9 +250,18 @@ live_session_info: dict[str, Any] = {
 
 
 async def _swarm_broker_executor(proposal: TradeProposal) -> bool:
-    """Execute a swarm proposal via existing broker execution path."""
+    """Execute a swarm proposal via existing broker execution path (or queue in ADVISOR mode)."""
     capital_per_trade = float(os.environ.get("SWARM_CAPITAL_PER_TRADE", "10000"))
     try:
+        if advisor_manager.is_advisor_mode:
+            await _build_advisor_proposal(
+                symbol=proposal.symbol,
+                side=proposal.action,
+                notional_usd=capital_per_trade,
+                current_price=proposal.entry_price,
+                source="SWARM",
+            )
+            return True
         await _execute_trade(
             symbol=proposal.symbol,
             side=proposal.action,
@@ -251,8 +308,21 @@ async def lifespan(app: FastAPI):
         sync_interval_seconds=sync_interval,
     )
 
-    def get_live_indicators(sym: str) -> dict[str, float]:
+    def get_live_indicators(sym: str) -> dict[str, Any]:
         suite = indicator_suites.get(sym)
+        of_snap = orderflow_tracker.get_snapshot(sym, include_bars=0)
+        cached_fc = pathway_forecaster._cache.get((sym, "1m"))
+        rvol = float(cached_fc.rvol) if cached_fc else 1.0
+        sweeps = of_snap.get("recent_sweeps") or []
+        latest_sweep = sweeps[-1]["side"] if sweeps else "NONE"
+        of_fields = {
+            "cvd_5m_slope": float(of_snap.get("cvd_5m_slope") or 0.0),
+            "obi": float(of_snap.get("obi") or 0.0),
+            "buy_ratio": float(of_snap.get("buy_ratio") if of_snap.get("buy_ratio") is not None else 0.5),
+            "divergence": of_snap.get("divergence") or "NONE",
+            "latest_sweep": latest_sweep,
+            "rvol": rvol,
+        }
         if suite and hasattr(suite, "last_snapshot") and suite.last_snapshot:
             snap = suite.last_snapshot
             return {
@@ -268,8 +338,17 @@ async def lifespan(app: FastAPI):
                 "adx": snap.adx,
                 "atr_rank": snap.atr_rank,
                 "price": suite.last_price,
+                "close": suite.last_price,
                 "market_regime": "BULLISH" if snap.ema_9 > snap.ema_21 else "BEARISH" if snap.ema_9 < snap.ema_21 else "NEUTRAL",
+                **of_fields,
             }
+        px = float(paper_adapter._prices.get(sym) or 0.0)
+        return {
+            "price": px,
+            "close": px,
+            "market_regime": "NEUTRAL",
+            **of_fields,
+        }
         return {}
 
     advisory_supervisor.set_indicator_getter(get_live_indicators)
@@ -718,6 +797,7 @@ async def _kill_switch_flatten(reason: str) -> None:
             except Exception as exc:
                 logger.error("Kill-switch flatten failed for %s: %s", sym, exc)
         current_positions.pop(sym, None)
+        live_position_tracker.clear(sym)
 
 
 async def _kill_switch_check(equity: float) -> None:
@@ -920,6 +1000,16 @@ async def _reconcile_position(
             return None
     side = "BUY" if delta > 0 else "SELL"
     _last_order_ts[symbol] = time.time()
+    if advisor_manager.is_advisor_mode and not force and target_notional != 0.0:
+        await _build_advisor_proposal(
+            symbol=symbol,
+            side=side,
+            notional_usd=abs(delta),
+            current_price=price,
+            source="STRATEGY_SIGNAL",
+        )
+        return {"side": side, "notional": abs(delta), "target": target_notional,
+                "resp": None, "advisor_pending": True}
     if prefer_maker and not force:
         maker = await _try_maker_order(symbol, side, abs(delta), price, trajectory_id=trajectory_id)
         if maker is not None:
@@ -944,7 +1034,7 @@ async def process_ticks():
             if not symbol:
                 continue
 
-            # Route L2 Order Book events to PaperTradingAdapter
+            # Route L2 Order Book events to PaperTradingAdapter + OrderFlowTracker
             if event_type == "order_book" or ("bids" in data and "asks" in data and event_type != "tick"):
                 bids = data.get("bids", [])
                 asks = data.get("asks", [])
@@ -957,12 +1047,21 @@ async def process_ticks():
                     "best_ask": asks[0][0] if asks else None,
                     "timestamp": ts,
                 }
+                orderflow_tracker.on_book(symbol, bids, asks, ts=float(ts))
                 continue
 
-            # Route Public Trade events to PaperTradingAdapter
+            # Route Public Trade events to PaperTradingAdapter + OrderFlowTracker
             if event_type == "trade" or ("price" in data and "side" in data and "quantity" in data and event_type != "tick"):
                 paper_adapter.on_public_trade(data)
-                _accumulate_trade_volume(symbol, data.get("timestamp") or time.time(), data.get("quantity", 0.0))
+                trade_ts = float(data.get("timestamp") or time.time())
+                trade_qty = float(data.get("quantity") or 0.0)
+                trade_px = float(data.get("price") or 0.0)
+                trade_side = str(data.get("side") or "buy")
+                _accumulate_trade_volume(symbol, trade_ts, trade_qty)
+                sweep = orderflow_tracker.on_trade(symbol, price=trade_px, size=trade_qty, side=trade_side, ts=trade_ts)
+                if sweep:
+                    # Major sweep event -> force forecast roll-forward on next check
+                    pathway_forecaster._cache.pop((symbol, "1m"), None)
                 continue
 
             # --- Latency Tracking ---
@@ -1113,25 +1212,33 @@ async def process_ticks():
                         current_price=tick.close,
                     )
 
-                # ── Hard risk exits: stop-loss / take-profit on EVERY tick ──
+                # ── 4-Stage Quantitative Risk Exits (SL / Fee-BE / Chandelier Trail / Time-Stop / Orderflow Flip) ──
                 if adapter_pos and tick.close > 0 and adapter_pos.entry_price > 0:
                     sign = 1.0 if adapter_pos.side in ("LONG", "BUY") else -1.0
                     move_pct = sign * (tick.close - adapter_pos.entry_price) / adapter_pos.entry_price
-                    # Trend mode rides multi-day moves: wide catastrophe stop, no TP cap
-                    # (the validated backtest exits on trailing stops / signal flips only).
                     stop_pct = TREND_STOP_LOSS_PCT if STRATEGY_MODE == "trend_8h" else POSITION_STOP_LOSS_PCT
                     tp_pct = 0.0 if STRATEGY_MODE == "trend_8h" else POSITION_TAKE_PROFIT_PCT
-                    risk_exit = None
-                    if stop_pct > 0 and move_pct <= -stop_pct:
-                        risk_exit = "STOP_LOSS"
-                    elif tp_pct > 0 and move_pct >= tp_pct:
-                        risk_exit = "TAKE_PROFIT"
+                    of_snap = orderflow_tracker.get_snapshot(symbol, include_bars=0)
+                    cached_fc = pathway_forecaster._cache.get((symbol, "1m")) or pathway_forecaster._cache.get((symbol, "15m"))
+                    risk_exit = live_position_tracker.evaluate(
+                        symbol=symbol,
+                        side=adapter_pos.side,
+                        entry_price=adapter_pos.entry_price,
+                        current_price=tick.close,
+                        atr=snapshot.atr,
+                        orderflow=of_snap,
+                        forecast_direction=cached_fc.direction if cached_fc else None,
+                        forecast_probs=cached_fc.scenario_probs if cached_fc else None,
+                        stop_pct_override=stop_pct,
+                        tp_pct_override=tp_pct,
+                    )
                     if risk_exit:
                         exit_resp = None
                         try:
                             exit_resp = await _reconcile_position(symbol, 0.0, tick.close, force=True)
                         except Exception as exc:
                             logger.warning("Risk exit order failed for %s: %s", symbol, exc)
+                        live_position_tracker.clear(symbol)
                         current_positions.pop(symbol, None)
                         vault_engine.process_trade_close(TradeOutcome(
                             trade_id=str(uuid.uuid4()),
@@ -1328,23 +1435,45 @@ async def process_ticks():
                     current_signed = _signed_notional(symbol, tick.close)
 
                     target: float | None = None
-                    if signal in ("SELL", "SHORT") and current_signed > 0:
-                        # Closing an open long is ALWAYS allowed (capital preservation).
+                    if (signal in ("SELL", "SHORT") and current_signed > 0) or (
+                        signal in ("BUY", "LONG") and current_signed < 0
+                    ):
+                        # Closing an opposing open position is ALWAYS allowed (capital preservation).
                         target = 0.0
                     elif gate_status.is_entry_allowed:
-                        allowed = portfolio_manager.is_trade_allowed(symbol, list(current_positions.keys()))
+                        cached_fc = pathway_forecaster._cache.get((symbol, "1m")) or pathway_forecaster._cache.get((symbol, "15m"))
+                        rvol_now = float(cached_fc.rvol) if cached_fc else 1.0
+                        if snapshot.adx < 18.0 and rvol_now < 0.9:
+                            logger.info(
+                                "⛔ CHOP FILTER BLOCKED %s %s (ADX=%.1f, RVOL=%.2fx)",
+                                signal, symbol, snapshot.adx, rvol_now,
+                            )
+                            allowed = False
+                        else:
+                            allowed = portfolio_manager.is_trade_allowed(symbol, list(current_positions.keys()))
                         if allowed:
                             base_allocated = portfolio_manager.allocate_capital(
                                 symbol=symbol,
                                 total_equity=current_equity,
                                 current_positions=current_positions,
                             )
-                            # Scale by degradation ladder, bounded by the CPPI cushion and
-                            # a hard per-symbol exposure cap applied to the ADAPTER book.
+                            gross_open = sum(
+                                abs(p.quantity * (paper_adapter._prices.get(s) or p.entry_price))
+                                for s, p in paper_adapter._positions.items()
+                            )
+                            vol_sized = compute_volatility_sized_notional(
+                                symbol=symbol,
+                                equity=current_equity,
+                                price=tick.close,
+                                atr=max(snapshot.atr, tick.close * 0.003),
+                                current_gross_notional=gross_open,
+                            )
+                            # Scale by degradation ladder, bounded by CPPI, symbol cap, and per-currency volatility cap
                             allocated = min(
                                 base_allocated * risk_mult,
                                 cppi_max_exposure,
                                 current_equity * MAX_SYMBOL_EXPOSURE_PCT,
+                                vol_sized,
                             )
                             if allocated > 0:
                                 target = allocated if signal in ("BUY", "LONG") else -allocated
@@ -1602,10 +1731,12 @@ async def get_telemetry_snapshot() -> dict:
         else 0.0
     )
 
-    # Positions
+    # Positions (enriched with live trailing stop / breakeven / hold-time telemetry)
     positions = await paper_adapter.get_positions()
-    pos_data = [
-        {
+    pos_data = []
+    for p in positions:
+        risk_st = live_position_tracker.get_state(p.symbol) or {}
+        pos_data.append({
             "id": p.id,
             "symbol": p.symbol,
             "side": p.side.value if hasattr(p.side, "value") else str(p.side),
@@ -1614,9 +1745,11 @@ async def get_telemetry_snapshot() -> dict:
             "current_price": p.current_price,
             "unrealized_pnl": p.unrealized_pnl,
             "funding_accrued": p.funding_accrued,
-        }
-        for p in positions
-    ]
+            "trailing_stop_price": risk_st.get("trailing_stop_price"),
+            "breakeven_locked": risk_st.get("breakeven_locked", False),
+            "mfe_pct": risk_st.get("mfe_pct", 0.0),
+            "hold_minutes": risk_st.get("hold_minutes", 0.0),
+        })
 
     # Degradation ladders
     deg_map = {}
@@ -1679,12 +1812,13 @@ async def get_telemetry_snapshot() -> dict:
         "incoming_data": {
             "recent_ticks": display_ticks,
             "order_book": _book_snapshot("BTC/USDC:USDC"),
-            "order_books": {s: _book_snapshot(s) for s in TRACKED_SYMBOLS},
+            "order_books": {s: _book_snapshot(s) for s in _get_stream_symbols()},
             "indicators": {
                 s: strat.indicators for s, strat in strategies.items() if hasattr(strat, "indicators") and strat.indicators
             },
-            "latest_prices": {s: paper_adapter._prices.get(s) for s in TRACKED_SYMBOLS},
+            "latest_prices": {s: paper_adapter._prices.get(s) for s in _get_stream_symbols()},
             "order_book_bbo": order_book_bbo,
+            "orderflow": orderflow_tracker.get_all_snapshots(_get_stream_symbols()),
             "stream_active": bool(display_ticks),
         },
         "ai_reasoning": {
@@ -1737,6 +1871,7 @@ async def get_telemetry_snapshot() -> dict:
             "healthy": bool(_last_tick_wall_ts) and (time.time() - _last_tick_wall_ts) < FEED_STALENESS_SECONDS,
             "stale_freeze_engaged": _feed_stale_freeze,
         },
+        "advisor": advisor_manager.to_dict(),
         "timestamp": time.time(),
     }
 
@@ -1765,6 +1900,7 @@ async def start_session():
 
     last_1m_candle_ts.clear()
     azte_filters.clear()
+    live_position_tracker._positions.clear()
     gemini_governor.reset()
     _trend_last_boundary = -1      # first tick after START rebalances the trend core
     _pending_maker.clear()
@@ -1787,6 +1923,7 @@ async def start_session():
     }
     # Fresh AI deliberation panel for this run, and wake the multi-agent supervisor.
     recent_ai_deliberations.clear()
+    advisor_manager.clear_pending()
     if advisory_supervisor and not advisory_supervisor.status["running"]:
         await advisory_supervisor.start()
     logger.info("🟢 FRESH LIVE PAPER TRADING SESSION STARTED: %s", active_live_collector.session_id)
@@ -1820,6 +1957,7 @@ async def stop_session():
     active_live_collector = None
     last_1m_candle_ts.clear()
     azte_filters.clear()
+    live_position_tracker._positions.clear()
     # Cancel any maker orders still working — nothing should fill after the session ends.
     for _sym, _state in list(_pending_maker.items()):
         try:
@@ -1966,17 +2104,25 @@ class AdvisoryEvalRequest(BaseModel):
 @app.post("/advisory/evaluate")
 async def trigger_advisory_evaluation(req: AdvisoryEvalRequest):
     """Trigger immediate live multi-agent AI deliberation for a symbol."""
-    if not live_session_info["is_active"]:
-        raise HTTPException(
-            status_code=409,
-            detail="Live paper session is not running — start it first.",
-        )
     if not advisory_supervisor:
         raise HTTPException(status_code=503, detail="Advisory supervisor not running")
 
     advisory = await advisory_supervisor.evaluate_now(req.symbol)
     if not advisory:
         raise HTTPException(status_code=500, detail="AI inference evaluation failed")
+
+    recent_ai_deliberations.append({
+        "timestamp": time.time(),
+        "symbol": req.symbol,
+        "signal": "BUY" if advisory.bias == "LONG_ONLY" else "SELL" if advisory.bias == "SHORT_ONLY" else "HOLD",
+        "regime": advisory.regime,
+        "bias": advisory.bias,
+        "confidence": advisory.confidence,
+        "sentiment_score": advisory.sentiment_score,
+        "risk_multiplier": advisory.risk_multiplier,
+        "reasoning": advisory.reasoning,
+        "degradation_level": "L0_FULL_AI",
+    })
 
     return {
         "status": "success",
@@ -2100,6 +2246,28 @@ async def stream_telemetry():
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
+@app.get("/api/telemetry/stream/ticks")
+@app.get("/telemetry/stream/ticks")
+@app.get("/stream/ticks")
+async def stream_fast_ticks():
+    """Lightweight ~150ms SSE tick stream from data-service/Kafka for sub-second chart updates."""
+    async def tick_generator():
+        last_sent: dict[str, float | None] = {}
+        last_heartbeat = time.time()
+        while True:
+            prices = {s: paper_adapter._prices.get(s) for s in _get_stream_symbols()}
+            now = time.time()
+            if prices != last_sent:
+                last_sent = dict(prices)
+                last_heartbeat = now
+                yield f"data: {json.dumps({'prices': prices, 'ts': now})}\n\n"
+            elif (now - last_heartbeat) >= 10.0:
+                last_heartbeat = now
+                yield ": keepalive\n\n"
+            await asyncio.sleep(0.15)
+    return StreamingResponse(tick_generator(), media_type="text/event-stream")
+
+
 @app.get("/telemetry/shadow-calibration")
 async def shadow_calibration():
     """Implementation Shortfall calibration report across recent paper trades."""
@@ -2128,6 +2296,7 @@ async def emergency_flatten():
             resp = await paper_adapter.place_order(order)
             flattened.append({"symbol": p.symbol, "qty": p.quantity, "filled_price": resp.filled_price})
     current_positions.clear()
+    live_position_tracker._positions.clear()
     logger.critical("EMERGENCY FLATTEN EXECUTED: %d orders cancelled, %d positions flattened", cancelled, len(flattened))
     return {
         "status": "flattened",
@@ -2380,16 +2549,18 @@ _candle_cache: dict[str, dict] = {}
 CANDLE_CACHE_TTL_SECONDS = 55.0
 
 
-async def _fetch_hyperliquid_candles(symbol: str, interval: str, limit: int) -> list[dict]:
+async def _fetch_hyperliquid_candles(
+    symbol: str, interval: str, limit: int, end_time: int | None = None
+) -> list[dict]:
     """Real OHLCV history from the Hyperliquid L1 (the venue) for chart backfill."""
-    key = f"{symbol}|{interval}|{limit}"
+    key = f"{symbol}|{interval}|{limit}|{end_time or 'live'}"
     cached = _candle_cache.get(key)
     now = time.time()
-    if cached and (now - cached["ts"]) < CANDLE_CACHE_TTL_SECONDS:
+    if cached and (now - cached["ts"]) < (300.0 if end_time else CANDLE_CACHE_TTL_SECONDS):
         return cached["candles"]
 
     coin = symbol.split("/")[0].upper()
-    end_ms = int(now * 1000)
+    end_ms = int(end_time * 1000) if end_time else int(now * 1000)
     start_ms = end_ms - _INTERVAL_MS[interval] * limit
     payload = {
         "type": "candleSnapshot",
@@ -2416,23 +2587,25 @@ async def _fetch_hyperliquid_candles(symbol: str, interval: str, limit: int) -> 
     return candles
 
 
-@app.get("/api/telemetry/candles/{symbol:path}")
-@app.get("/telemetry/candles/{symbol:path}")
-@app.get("/candles/{symbol:path}")
-async def get_candles(symbol: str, response: Response, interval: str = "1m", limit: int = 300):
-    """OHLCV candles: real Hyperliquid history backfilled + live engine ticks overlaid."""
-    response.headers["Cache-Control"] = "no-store"
+async def _load_merged_candles(
+    symbol: str, interval: str = "1m", limit: int = 300, end_time: int | None = None
+) -> tuple[str, int, list[dict], str]:
+    """Load Hyperliquid backfill + live engine ticks merged into OHLCV candles."""
     interval = interval if interval in _INTERVAL_SECONDS else "1m"
     interval_seconds = _INTERVAL_SECONDS[interval]
-    limit = max(10, min(int(limit), 1000))
+    limit = max(10, min(int(limit), 2000))
 
     try:
-        backfill = await _fetch_hyperliquid_candles(symbol, interval, limit)
+        backfill = await _fetch_hyperliquid_candles(symbol, interval, limit, end_time=end_time)
     except Exception as e:
         logger.debug("Hyperliquid backfill unavailable for %s: %s", symbol, e)
         backfill = []
 
-    live = _bucket_candles(list(symbol_tick_history.get(symbol, ())), interval_seconds, limit)
+    live = (
+        []
+        if end_time
+        else _bucket_candles(list(symbol_tick_history.get(symbol, ())), interval_seconds, limit)
+    )
 
     merged = {c["time"]: c for c in backfill}
     for c in live:
@@ -2451,19 +2624,289 @@ async def get_candles(symbol: str, response: Response, interval: str = "1m", lim
         source = "hyperliquid"
     else:
         source = "unavailable"
+    return interval, interval_seconds, candles, source
+
+
+async def _compute_forecast_for_symbol(
+    symbol: str, interval: str = "1m", force_refresh: bool = False
+) -> dict[str, Any] | None:
+    """Compute or return cached volume-adaptive pathway forecast for a symbol."""
+    resolved_interval, interval_seconds, candles, source = await _load_merged_candles(
+        symbol, interval=interval, limit=120
+    )
+    if not candles:
+        return None
+    advisory, _, _ = await advisory_cache.get_advisory(symbol)
+    of_snap = orderflow_tracker.get_snapshot(symbol, include_bars=0)
+    structural_atr = None
+    if resolved_interval in ("1m", "5m"):
+        try:
+            from quantioa.engine.pathway_forecaster import _compute_atr
+            _, _, c15, _ = await _load_merged_candles(symbol, interval="15m", limit=40)
+            if c15:
+                structural_atr = _compute_atr(c15) * 0.75
+        except Exception:
+            structural_atr = None
+    forecast = pathway_forecaster.get_or_compute(
+        symbol=symbol,
+        interval=resolved_interval,
+        candles=candles,
+        interval_seconds=interval_seconds,
+        advisory_bias=advisory.bias if advisory else None,
+        advisory_confidence=advisory.confidence if advisory else None,
+        invalidation_price=advisory.invalidation_price if advisory else None,
+        force_refresh=force_refresh,
+        orderflow=of_snap,
+        structural_atr=structural_atr,
+    )
+    if forecast is None:
+        return None
+    payload = forecast.to_dict()
+    payload["candle_source"] = source
+    return payload
+
+
+async def _build_advisor_proposal(
+    symbol: str,
+    side: str | None = None,
+    notional_usd: float = 2500.0,
+    current_price: float | None = None,
+    interval: str = "1m",
+    source: str = "AI_ADVISOR",
+    reasoning_override: str | None = None,
+) -> AdvisorProposal | None:
+    """Construct and queue a detailed AdvisorProposal without placing any trade."""
+    forecast = await _compute_forecast_for_symbol(symbol, interval=interval, force_refresh=False)
+    advisory, _, _ = await advisory_cache.get_advisory(symbol)
+
+    px = current_price or paper_adapter._prices.get(symbol)
+    if (not px or px <= 0) and forecast:
+        px = forecast["current_price"]
+    if not px or px <= 0:
+        return None
+
+    direction = (forecast["direction"] if forecast else "NEUTRAL")
+    if side is None:
+        if direction == "SHORT":
+            side = "SELL"
+        else:
+            side = "BUY"
+            if direction == "NEUTRAL":
+                direction = "LONG"
+    else:
+        side = side.upper()
+        direction = "LONG" if side in ("BUY", "LONG") else "SHORT"
+
+    atr = forecast["atr"] if forecast else px * 0.006
+    stop_loss = forecast["stop_loss"] if forecast else (px - 1.5 * atr if direction == "LONG" else px + 1.5 * atr)
+    take_profit = forecast["take_profit"] if forecast and forecast.get("take_profit") else (
+        px + 3.3 * atr if direction == "LONG" else px - 3.3 * atr
+    )
+    risk_per_unit = abs(px - stop_loss)
+    reward_per_unit = abs(take_profit - px)
+    risk_reward = (reward_per_unit / risk_per_unit) if risk_per_unit > 0 else 1.67
+    qty = max(float(notional_usd / px), 0.0001)
+    max_risk_usd = qty * risk_per_unit
+    expected_reward_usd = qty * reward_per_unit
+
+    of_summary = (
+        forecast.get("orderflow_summary")
+        if forecast and forecast.get("orderflow_summary")
+        else orderflow_tracker.get_snapshot(symbol, include_bars=0)
+    )
+    base_reasoning = (
+        reasoning_override
+        or (advisory.reasoning if advisory and advisory.reasoning else None)
+        or (forecast["rationale"] if forecast else "Volume-adaptive technical projection")
+    )
+    of_tag = (
+        f"Microstructure: OBI {of_summary.get('obi', 0.0):+.2f}, "
+        f"CVD 5m {of_summary.get('cvd_5m_slope', 0.0):+.2f}, "
+        f"Buy {round(float(of_summary.get('buy_ratio', 0.5)) * 100)}%"
+    )
+    if of_summary.get("divergence"):
+        of_tag += f", {of_summary['divergence']}"
+    reasoning = f"{base_reasoning} · {of_tag}"
+
+    proposal = AdvisorProposal(
+        symbol=symbol,
+        side=side,
+        direction=direction,
+        entry_price=px,
+        notional_usd=notional_usd,
+        quantity=qty,
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        risk_reward=risk_reward,
+        max_risk_usd=max_risk_usd,
+        expected_reward_usd=expected_reward_usd,
+        confidence=float(advisory.confidence if advisory else (forecast["confidence"] if forecast else 0.55)),
+        kelly_fraction=float(vault_engine.calculate_active_kelly() or 0.25),
+        rvol=float(forecast["rvol"] if forecast else 1.0),
+        pathway_count=int(forecast["pathway_count"] if forecast else 9),
+        win_probability=float(forecast["win_probability"] if forecast else 0.55),
+        trade_zone=forecast.get("trade_zone") if forecast else None,
+        no_trade_zone=forecast.get("no_trade_zone") if forecast else None,
+        reasoning=reasoning,
+        orderflow_summary=of_summary,
+        source=source,
+    )
+    return advisor_manager.add_or_update_proposal(proposal)
+
+
+@app.get("/api/telemetry/candles/{symbol:path}")
+@app.get("/telemetry/candles/{symbol:path}")
+@app.get("/candles/{symbol:path}")
+async def get_candles(
+    symbol: str,
+    response: Response,
+    interval: str = "1m",
+    limit: int = 1000,
+    end_time: int | None = None,
+):
+    """OHLCV candles: real Hyperliquid history backfilled + live engine ticks overlaid."""
+    response.headers["Cache-Control"] = "no-store"
+    await _ensure_symbol_subscribed(symbol)
+    resolved_interval, _, candles, source = await _load_merged_candles(
+        symbol, interval=interval, limit=limit, end_time=end_time
+    )
 
     return {
         "symbol": symbol,
-        "interval": interval,
+        "interval": resolved_interval,
         "source": source,
         "candles": candles,
         "timestamp": time.time(),
     }
 
 
+@app.get("/api/telemetry/forecast/{symbol:path}")
+@app.get("/telemetry/forecast/{symbol:path}")
+@app.get("/forecast/{symbol:path}")
+async def get_chart_forecast(
+    symbol: str, response: Response, interval: str = "1m", refresh: bool = False
+):
+    """Volume-adaptive live prediction pathways + Trade/No-Trade/SL zones (12m refresh)."""
+    response.headers["Cache-Control"] = "no-store"
+    await _ensure_symbol_subscribed(symbol)
+    forecast = await _compute_forecast_for_symbol(symbol, interval=interval, force_refresh=refresh)
+    if forecast is None:
+        return {"available": False, "symbol": symbol, "interval": interval}
+    return {"available": True, **forecast}
+
+
+@app.get("/api/telemetry/orderflow/{symbol:path}")
+@app.get("/telemetry/orderflow/{symbol:path}")
+@app.get("/orderflow/{symbol:path}")
+async def get_orderflow(symbol: str, response: Response, bars: int = 120):
+    """Real-time Order Flow snapshot (CVD, 5m/15m slope, L2 OBI, divergence, sweeps, 1m delta bars)."""
+    response.headers["Cache-Control"] = "no-store"
+    await _ensure_symbol_subscribed(symbol)
+    return orderflow_tracker.get_snapshot(symbol, include_bars=bars)
+
+
+class SubscribeSymbolRequest(BaseModel):
+    symbol: str
+
+
+@app.post("/api/telemetry/markets/subscribe")
+@app.post("/telemetry/markets/subscribe")
+@app.post("/markets/subscribe")
+async def subscribe_market_symbol(req: SubscribeSymbolRequest):
+    """Explicitly subscribe to live L2/trade/tick streaming for a symbol."""
+    await _ensure_symbol_subscribed(req.symbol)
+    return {"status": "subscribed", "symbol": req.symbol, "active_symbols": _get_stream_symbols()}
+
+
+class AdvisorModeRequest(BaseModel):
+    mode: str
+
+
+class AdvisorProposeRequest(BaseModel):
+    symbol: str = "BTC/USDC:USDC"
+    interval: str = "15m"
+    notional_usd: float = 2500.0
+
+
+class AdvisorConfirmRequest(BaseModel):
+    proposal_id: str
+    approved: bool
+
+
+@app.get("/api/telemetry/advisor/status")
+@app.get("/telemetry/advisor/status")
+@app.get("/advisor/status")
+async def get_advisor_status():
+    """Return execution mode (ADVISOR vs AUTO) and pending trade proposals."""
+    return advisor_manager.to_dict()
+
+
+@app.post("/api/telemetry/advisor/mode")
+@app.post("/telemetry/advisor/mode")
+@app.post("/advisor/mode")
+async def set_advisor_mode(req: AdvisorModeRequest):
+    """Toggle between ADVISOR (confirm-before-trade) and AUTO execution modes."""
+    try:
+        mode = advisor_manager.set_mode(req.mode)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="mode must be ADVISOR or AUTO")
+    return {"status": "ok", "mode": mode.value, **advisor_manager.to_dict()}
+
+
+@app.post("/api/telemetry/advisor/propose")
+@app.post("/telemetry/advisor/propose")
+@app.post("/advisor/propose")
+async def request_advisor_proposal(req: AdvisorProposeRequest):
+    """Ask the AI Advisor to prepare a detailed trade proposal (places NO trade)."""
+    proposal = await _build_advisor_proposal(
+        symbol=req.symbol,
+        notional_usd=max(100.0, float(req.notional_usd)),
+        interval=req.interval,
+        source="USER_REQUEST",
+    )
+    if proposal is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"No live price or candle data available for {req.symbol} yet.",
+        )
+    return {"status": "proposed", "proposal": proposal.to_dict(), **advisor_manager.to_dict()}
+
+
+@app.post("/api/telemetry/advisor/confirm")
+@app.post("/telemetry/advisor/confirm")
+@app.post("/advisor/confirm")
+async def confirm_advisor_proposal(req: AdvisorConfirmRequest):
+    """Confirm (YES) or dismiss (NO) a pending AI Advisor trade proposal."""
+    prop = advisor_manager.resolve(req.proposal_id, approved=req.approved)
+    if prop is None:
+        raise HTTPException(status_code=404, detail="Proposal not found or already expired")
+
+    if not req.approved:
+        return {"status": "rejected", "proposal": prop.to_dict(), **advisor_manager.to_dict()}
+
+    if not live_session_info["is_active"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Live paper session is not running — start it first to execute confirmed trades.",
+        )
+
+    cur_px = paper_adapter._prices.get(prop.symbol) or prop.entry_price
+    exec_resp = await _execute_trade(prop.symbol, prop.side, prop.notional_usd, cur_px)
+    if not exec_resp:
+        raise HTTPException(status_code=400, detail="Confirmed trade execution rejected")
+
+    return {
+        "status": "executed",
+        "proposal": prop.to_dict(),
+        "filled_price": exec_resp.filled_price,
+        "fee": getattr(exec_resp, "fee", 0.0),
+        **advisor_manager.to_dict(),
+    }
+
+
 # ── Terminal market stats (24h change / funding / OI) ───────────────────────
 _markets_cache: dict[str, object] = {"ts": 0.0, "payload": None}
-MARKETS_CACHE_TTL_SECONDS = 10.0
+MARKETS_CACHE_TTL_SECONDS = 2.0
 
 
 async def _fetch_hyperliquid_markets(symbols: list[str]) -> dict:
@@ -2478,7 +2921,8 @@ async def _fetch_hyperliquid_markets(symbols: list[str]) -> dict:
         resp.raise_for_status()
         meta, ctxs = resp.json()
 
-    index = {a.get("name"): i for i, a in enumerate(meta.get("universe", []))}
+    universe = meta.get("universe", [])
+    index = {a.get("name"): i for i, a in enumerate(universe)}
     markets: dict[str, dict] = {}
     for sym in symbols:
         i = index.get(sym.split("/")[0].upper())
@@ -2487,17 +2931,54 @@ async def _fetch_hyperliquid_markets(symbols: list[str]) -> dict:
         c = ctxs[i]
         mark = float(c.get("markPx") or c.get("midPx") or 0)
         prev = float(c.get("prevDayPx") or 0)
+        oi_coins = float(c.get("openInterest") or 0)
         markets[sym] = {
             "mark": mark,
             "prev_day": prev,
             "change_24h_pct": round((mark - prev) / prev * 100, 2) if prev else None,
             "funding": float(c.get("funding") or 0),
-            "open_interest": float(c.get("openInterest") or 0),
+            "open_interest": oi_coins,
+            "open_interest_usd": oi_coins * mark,
             "day_volume_usd": float(c.get("dayNtlVlm") or 0),
             "oracle": float(c.get("oraclePx") or 0),
         }
 
-    payload = {"markets": markets, "timestamp": now}
+    # Build real-time Top 10 cryptocurrencies by 24h notional volume
+    ranked: list[dict] = []
+    for i, asset in enumerate(universe):
+        if i >= len(ctxs) or asset.get("isDelisted"):
+            continue
+        coin = asset.get("name")
+        if not coin:
+            continue
+        c = ctxs[i]
+        mark = float(c.get("markPx") or c.get("midPx") or 0)
+        prev = float(c.get("prevDayPx") or 0)
+        vol_usd = float(c.get("dayNtlVlm") or 0)
+        if mark <= 0 or vol_usd <= 0:
+            continue
+        sym = f"{coin}/USDC:USDC"
+        oi_coins = float(c.get("openInterest") or 0)
+        entry = {
+            "coin": coin,
+            "symbol": sym,
+            "mark": mark,
+            "prev_day": prev,
+            "change_24h_pct": round((mark - prev) / prev * 100, 2) if prev else None,
+            "funding": float(c.get("funding") or 0),
+            "open_interest": oi_coins,
+            "open_interest_usd": oi_coins * mark,
+            "day_volume_usd": vol_usd,
+            "oracle": float(c.get("oraclePx") or 0),
+        }
+        ranked.append(entry)
+        if sym not in markets:
+            markets[sym] = {k: v for k, v in entry.items() if k not in ("coin", "symbol")}
+
+    ranked.sort(key=lambda r: r["day_volume_usd"], reverse=True)
+    top_10 = ranked[:10]
+
+    payload = {"markets": markets, "top_10": top_10, "timestamp": now}
     _markets_cache["ts"] = now
     _markets_cache["payload"] = payload
     return payload
@@ -2507,12 +2988,13 @@ async def _fetch_hyperliquid_markets(symbols: list[str]) -> dict:
 @app.get("/telemetry/markets")
 @app.get("/markets")
 async def get_markets():
-    """Live 24h market stats for the tracked perpetuals."""
+    """Live 24h market stats for the tracked perpetuals + PAXG gold + Top 10 by volume."""
     try:
-        return await _fetch_hyperliquid_markets(TRACKED_SYMBOLS)
+        req_symbols = list(dict.fromkeys([*TRACKED_SYMBOLS, "PAXG/USDC:USDC", *CRYPTO_PERP_ASSETS.keys()]))
+        return await _fetch_hyperliquid_markets(req_symbols)
     except Exception as e:
         logger.debug("Hyperliquid market stats unavailable: %s", e)
-        return {"markets": {}, "timestamp": time.time()}
+        return {"markets": {}, "top_10": [], "timestamp": time.time()}
 
 
 # ── Terminal news + per-ticker sentiment ────────────────────────────────────

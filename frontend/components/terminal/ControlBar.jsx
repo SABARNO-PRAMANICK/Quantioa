@@ -31,6 +31,9 @@ export default function ControlBar() {
   const gate = telemetry?.inactivity_gate || {};
   const guard = telemetry?.kill_switch || {};
   const feed = telemetry?.feed || {};
+  const advisor = telemetry?.advisor || {};
+  const isAdvisorMode = advisor.mode !== "AUTO";
+  const pendingCount = advisor.pending_count || 0;
   const active = !!session.is_active;
   const [busy, setBusy] = useState(false);
 
@@ -93,6 +96,21 @@ export default function ControlBar() {
             FEED STALE
           </span>
         ) : null}
+        <button
+          type="button"
+          className={`${styles.pill} ${isAdvisorMode ? styles.pillGreen : styles.pillRed}`}
+          style={{ marginLeft: 4, cursor: "pointer", border: "1px solid currentColor" }}
+          disabled={busy}
+          onClick={run(() => actions.setAdvisorMode(isAdvisorMode ? "AUTO" : "ADVISOR"))}
+          title={
+            isAdvisorMode
+              ? "AI Advisor Mode: NO trades are placed unless you explicitly confirm YES. Click to switch to AUTO."
+              : "Auto Execution Mode: strategy signals execute automatically. Click to switch to AI Advisor Mode."
+          }
+        >
+          {isAdvisorMode ? "ADVISOR MODE" : "AUTO EXEC"}
+          {pendingCount > 0 ? ` (${pendingCount} PENDING)` : ""}
+        </button>
       </div>
 
       <div className={styles.macroRow}>
