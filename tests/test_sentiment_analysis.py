@@ -28,6 +28,7 @@ def mock_cache():
 
 @pytest.mark.asyncio
 async def test_sentiment_service_live_integration(mock_cache):
+    # Live integration routes via LLM_ROUTER_URL; never embed API keys in test source.
     router_url = os.getenv("LLM_ROUTER_URL")
     if not router_url:
         pytest.skip("LLM_ROUTER_URL not set (needed for live test)")
